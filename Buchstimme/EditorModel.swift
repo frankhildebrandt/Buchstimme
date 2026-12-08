@@ -64,7 +64,11 @@ final class EditorModel {
     var chapterToRemove: UUID?
     var inspectorTab = InspectorTab.voice
     var notice: String?
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet { if errorMessage == nil { errorNeedsPreparationSettings = false } }
+    }
+    /// Set together with `errorMessage` when the alert should lead to the API settings.
+    var errorNeedsPreparationSettings = false
     private(set) var playingPreview: PreviewSource?
     var showInspector = true
     var showsBooksLibrary = false
@@ -140,6 +144,33 @@ final class EditorModel {
     }
 
     var canPrepareAndExport: Bool { canExport && draft?.listening.options.isEnabled == true }
+
+    /// Explains why preparing and exporting is unavailable, so a disabled action never stays unexplained.
+    var prepareAndExportBlocker: String? {
+        guard let draft, !isBusy else { return nil }
+        if let message = draft.voice.validationMessage { return message }
+        if draft.book.metadata.title.trimmed.isEmpty { return "Gib dem Buch im Inspektor einen Titel." }
+        if !draft.book.chapters.contains(where: { $0.included && $0.text.contains { !$0.isWhitespace } }) {
+            return "Kein enthaltenes Kapitel enthält Text."
+        }
+        if !draft.listening.options.isEnabled { return "Aktiviere „Sprechtext bearbeiten“ oder Regiehinweise." }
+        return nil
+    }
+
+    /// Checks the cloud key before a long run starts, so a missing key does not surface only after
+    /// the save panel and after loading the voice model.
+    private func preparationKeyIsReady(for draft: Draft, preparing: Bool) -> Bool {
+        let listening = draft.listening
+        guard preparing || listening.mode == .adapted, listening.options.isEnabled, listening.provider != .local else { return true }
+        do {
+            _ = try preparationBackend(listening.recipe)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            errorNeedsPreparationSettings = true
+            return false
+        }
+    }
 
     var canReviewPreparation: Bool {
         !isBusy && draft?.listening.mode == .adapted && selectedChapter?.text.contains { !$0.isWhitespace } == true
@@ -397,7 +428,7 @@ final class EditorModel {
     }
 
     func prepareBook(automatically: Bool) {
-        guard canPrepareBook else { return }
+        guard canPrepareBook, let current = draft, preparationKeyIsReady(for: current, preparing: true) else { return }
         if automatically { draft?.listening.mode = .adapted }
         startPreparation(sections: nil, regenerate: false, automatically: automatically)
     }
@@ -533,7 +564,8 @@ final class EditorModel {
     }
 
     func chooseExport(preparing: Bool = false) {
-        guard preparing ? canPrepareAndExport : canExport, let draft else { return }
+        guard preparing ? canPrepareAndExport : canExport, let draft,
+              preparationKeyIsReady(for: draft, preparing: preparing) else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "m4b", conformingTo: .audio) ?? .audio]
         panel.isExtensionHidden = false
@@ -549,7 +581,7 @@ final class EditorModel {
 
     /// Exports into the export folder from the settings and adds the audiobook to Apple Books.
     func exportToBooks() {
-        guard canExport, let draft else { return }
+        guard canExport, let draft, preparationKeyIsReady(for: draft, preparing: false) else { return }
         guard hasBooksApp else {
             errorMessage = "Apple Bücher konnte auf diesem Mac nicht gefunden werden."
             return

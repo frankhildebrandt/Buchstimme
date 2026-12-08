@@ -51,6 +51,13 @@ struct PreparationReview: View {
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
         )) {
+            if model.errorNeedsPreparationSettings {
+                Button("Einstellungen öffnen") {
+                    model.errorMessage = nil
+                    settingsTab = .preparation
+                    openSettings()
+                }
+            }
             Button("OK", role: .cancel) { model.errorMessage = nil }
         } message: {
             Text(model.errorMessage ?? "")
@@ -170,8 +177,8 @@ struct PreparationReview: View {
                             let edit = item.review.accepted ?? item.review.suggestion
                             Section("Früherer Abschnitt \(item.previousIndex + 1)") {
                                 if let edit {
-                                    Text(edit.text.isEmpty ? "Abschnitt auslassen" : edit.text)
-                                    if !edit.direction.isEmpty { Text(edit.direction) }
+                                    Text(edit.text.isEmpty ? "Abschnitt auslassen" : Self.menuExcerpt(edit.text))
+                                    if !edit.direction.isEmpty { Text(Self.menuExcerpt(edit.direction)) }
                                 }
                                 Button(review?.accepted == nil ? "Diesem Abschnitt zuordnen" : "Übernommene Fassung ersetzen") {
                                     draft.listening.assign(item, to: section)
@@ -315,6 +322,12 @@ struct PreparationReview: View {
 
     private func record(for section: PreparationSection) -> SectionReview? {
         draft.preparation?.edits[section.id]
+    }
+
+    /// Menu items do not wrap, so long passages are shortened to keep the menu readable.
+    private static func menuExcerpt(_ text: String, limit: Int = 90) -> String {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return line.count > limit ? String(line.prefix(limit)).trimmed + " …" : line
     }
 
     private func status(for section: PreparationSection) -> String {

@@ -4,6 +4,8 @@ import SwiftUI
 struct WorkspaceView: View {
     @Bindable var model: EditorModel
     @State private var dropTargeted = false
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(AppPreferences.Key.settingsTab) private var settingsTab = SettingsTab.general
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,6 +50,13 @@ struct WorkspaceView: View {
             get: { model.errorMessage != nil && model.preparationChapter == nil },
             set: { if !$0 { model.errorMessage = nil } }
         )) {
+            if model.errorNeedsPreparationSettings {
+                Button("Einstellungen öffnen") {
+                    model.errorMessage = nil
+                    settingsTab = .preparation
+                    openSettings()
+                }
+            }
             Button("OK", role: .cancel) { model.errorMessage = nil }
         } message: {
             Text(model.errorMessage ?? "")
@@ -112,7 +121,7 @@ struct WorkspaceView: View {
                 .labelStyle(.titleAndIcon)
                 .disabled(!model.canExport)
                 .help(draft.listening.mode == .adapted && draft.listening.options.isEnabled
-                      ? "Mit \(draft.listening.provider.label) aufbereiten und als M4B sichern (⇧⌘E)"
+                      ? "Mit \(draft.listening.provider.label) aufbereiten und als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)"
                       : "Hörbuch als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)")
             }
             ToolbarItem(placement: .primaryAction) {
@@ -294,6 +303,12 @@ private struct BookWorkspace: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .help(draft.listening.cloudDisclosure ?? (draft.listening.options.isEnabled
                               ? "Die Aufbereitung läuft auf diesem Mac." : "Die automatische Aufbereitung ist ausgeschaltet."))
+                    if let blocker = model.prepareAndExportBlocker {
+                        Label(blocker, systemImage: "info.circle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 13)
@@ -549,7 +564,7 @@ private struct BookWorkspace: View {
                               systemImage: model.isPlaying ? "stop.fill" : "play.fill")
                     }
                     .disabled(!model.canPreview && !model.isPlaying)
-                    .help("Markierten Text oder Kapitelanfang anhören (⌘R)")
+                    .help("Markierten Text oder Kapitelanfang anhören (⌘R, in der Kapitelliste Leertaste für den Kapitelanfang)")
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 10)

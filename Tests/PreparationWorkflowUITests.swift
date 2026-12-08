@@ -13,7 +13,7 @@ final class PreparationWorkflowUITests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
             defaults.removePersistentDomain(forName: domain)
         }
-        let model = EditorModel(projects: directory, defaults: defaults)
+        let model = EditorModel(projects: directory, defaults: defaults, preparationBackend: { _ in .local })
         let chapter = Chapter(title: "Aufbruch", text: "Die Tür geht auf.")
         var draft = Draft(book: Book(metadata: BookMetadata(title: "Test"), chapters: [chapter],
                                      sourceName: "Test.md", format: .markdown))
@@ -63,6 +63,40 @@ final class PreparationWorkflowUITests: XCTestCase {
         XCTAssertNil(model.preparationChapter)
         XCTAssertNil(model.draft?.lastExport)
         XCTAssertNil(model.activity)
+    }
+
+    func testMissingCloudKeyStopsBeforeSavePanel() throws {
+        let directory = try TextImportFixture.makeWorkspace()
+        let domain = "de.buchstimme.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: domain)
+        }
+        let model = EditorModel(projects: directory, defaults: defaults, preparationBackend: { _ in
+            throw StudioError.message("Hinterlege den API-Schlüssel für Anthropic in den Einstellungen.")
+        })
+        let chapter = Chapter(title: "Aufbruch", text: "Die Tür geht auf.")
+        var draft = Draft(book: Book(metadata: BookMetadata(title: "Test"), chapters: [chapter],
+                                     sourceName: "Test.md", format: .markdown))
+        draft.listening.provider = .anthropic
+        draft.listening.options = .init(reviseText: false, directions: .everySection)
+        model.draft = draft
+        model.selectedID = chapter.id
+
+        XCTAssertNil(model.prepareAndExportBlocker)
+        model.chooseExport(preparing: true)
+        XCTAssertNil(NSApp.modalWindow)
+        XCTAssertEqual(model.errorMessage, "Hinterlege den API-Schlüssel für Anthropic in den Einstellungen.")
+        XCTAssertTrue(model.errorNeedsPreparationSettings)
+        XCTAssertNil(model.activity)
+        model.errorMessage = nil
+        XCTAssertFalse(model.errorNeedsPreparationSettings)
+
+        model.draft?.listening.options = .init(reviseText: false, directions: .off)
+        XCTAssertEqual(model.prepareAndExportBlocker, "Aktiviere „Sprechtext bearbeiten“ oder Regiehinweise.")
+        model.draft?.book.metadata.title = " "
+        XCTAssertEqual(model.prepareAndExportBlocker, "Gib dem Buch im Inspektor einen Titel.")
     }
 
     private func button(_ id: String, title: String, in window: NSWindow) async throws -> any NSAccessibilityProtocol {
