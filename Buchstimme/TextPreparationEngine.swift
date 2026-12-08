@@ -12,6 +12,13 @@ actor TextPreparationEngine {
         case local
         case cloud(CloudPreparation)
 
+        var provider: PreparationProvider {
+            switch self {
+            case .local: .local
+            case .cloud(let cloud): cloud.provider
+            }
+        }
+
         static func configured(for recipe: PreparationRecipe) throws -> Self {
             let provider = recipe.provider
             guard provider != .local else { return .local }
@@ -22,24 +29,58 @@ actor TextPreparationEngine {
         }
     }
 
-    private let session = URLSession(configuration: .ephemeral, delegate: DirectCloudEndpoint(), delegateQueue: nil)
+    private let session: URLSession
     private var model: ModelContainer?
+
+    init(session: URLSession? = nil) {
+        self.session = session ?? URLSession(configuration: .ephemeral, delegate: DirectCloudEndpoint(), delegateQueue: nil)
+    }
+
+    static func directEdit(for section: PreparationSection, provider: PreparationProvider,
+                           options: PreparationOptions) -> ListeningEdit? {
+        if let reading = section.headingReading, options.reviseText {
+            let cue = options.directions == .everySection && !reading.isEmpty ? "Introduce the title, then pause briefly." : ""
+            return ListeningEdit(text: reading, direction: cue, note: reading.isEmpty
+                                 ? "Wiederholte Überschrift ausgelassen." : "Wiederholten Teil der Kapitelüberschrift ausgelassen.")
+        }
+        guard let figure = section.figure else { return nil }
+        if !options.reviseText && options.directions != .off && !figure.caption.trimmed.isEmpty { return nil }
+        if options.reviseText && provider != .local && figure.jpeg?.isEmpty == false { return nil }
+        return captionReading(for: section, options: options)
+    }
+
+    private static func captionReading(for section: PreparationSection, options: PreparationOptions) -> ListeningEdit {
+        let words = options.reviseText ? section.text : section.originalText
+        let direction = options.directions == .everySection && !words.isEmpty ? "Pause briefly before the figure, then read evenly." : ""
+        let note = section.figure?.caption.trimmed.isEmpty == false ? "Bildunterschrift verwendet." : "Abbildungsbezeichnung verwendet."
+        return ListeningEdit(text: words, direction: direction, note: words.isEmpty ? "Keine Bildunterschrift vorhanden." : note)
+    }
 
     func prepare(_ section: PreparationSection, using backend: Backend, options: PreparationOptions = .init(),
                  update: @escaping Update) async throws -> ListeningEdit {
-        let input = try PreparationPrompt.input(for: section)
-        let output: String
-        switch backend {
-        case .local:
-            let container = try await load(update: update)
-            let chat = ChatSession(container, instructions: PreparationPrompt.instructions(for: options),
-                                   generateParameters: .init(maxTokens: 1_024, temperature: 0))
-            output = try await chat.respond(to: input)
-        case .cloud(let cloud):
-            output = try await cloud.response(input: input, options: options, using: session)
-        }
         try Task.checkCancellation()
-        return try PreparationPrompt.edit(from: output, for: section, options: options)
+        if let edit = Self.directEdit(for: section, provider: backend.provider, options: options) { return edit }
+        do {
+            let output: String
+            switch backend {
+            case .local:
+                let input = try PreparationPrompt.input(for: section)
+                let container = try await load(update: update)
+                let chat = ChatSession(container, instructions: PreparationPrompt.instructions(for: options),
+                                       generateParameters: .init(maxTokens: 1_024, temperature: 0))
+                output = try await chat.respond(to: input)
+            case .cloud(let cloud):
+                output = try await cloud.response(for: section, options: options, using: session)
+            }
+            try Task.checkCancellation()
+            let withImage = backend.provider != .local && options.reviseText && section.figure?.jpeg?.isEmpty == false
+            return try PreparationPrompt.edit(from: output, for: section, options: options, withImage: withImage)
+        } catch is InvalidPreparation where section.figure != nil {
+            try Task.checkCancellation()
+            let fallback = Self.captionReading(for: section, options: options)
+            return ListeningEdit(text: fallback.text, direction: fallback.direction,
+                                 note: "Kein verwertbarer Modellvorschlag. " + fallback.note)
+        }
     }
 
     func unload() {

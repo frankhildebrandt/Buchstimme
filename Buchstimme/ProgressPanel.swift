@@ -15,6 +15,7 @@ struct StudioActivity {
     /// Spoken audio per second of computing time.
     var speed: Double?
     var cancelling = false
+    var concurrentPreparation: String?
 }
 
 /// Estimates the remaining time from recent progress, so earlier, faster or slower phases do not distort it.
@@ -89,6 +90,10 @@ struct ActivityPanel: View {
                 .progressViewStyle(.linear)
                 .tint(activity.cancelling ? .secondary : .accentColor)
                 .accessibilityLabel(activity.title)
+                if let preparation = activity.concurrentPreparation {
+                    Text("Parallel in Aufbereitung: \(preparation)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).help(preparation)
+                }
                 if !compact { timing }
             }
             .font(.callout)
@@ -217,12 +222,15 @@ struct ExportResult: Identifiable {
     let chapters: Int
     let bytes: Int64
     var addedToBooks: Bool
+    var booksError: String?
 }
 
 struct ExportCompletionView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var model: EditorModel
     let result: ExportResult
+    @State private var handingOff = false
+    @State private var retryError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -256,10 +264,14 @@ struct ExportCompletionView: View {
                         .textSelection(.enabled)
                         .padding(.top, 2)
                     if result.addedToBooks {
-                        Label("Zu Apple Bücher hinzugefügt", systemImage: "books.vertical.fill")
+                        Label("An Apple Bücher übergeben", systemImage: "books.vertical.fill")
                             .font(.callout)
                             .foregroundStyle(.tint)
                             .padding(.top, 4)
+                    } else if let message = retryError ?? result.booksError {
+                        Text(message)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -274,11 +286,22 @@ struct ExportCompletionView: View {
                     Button("Fertig") { dismiss() }
                         .keyboardShortcut(.cancelAction)
                     Button {
-                        model.addToBooks(result.url)
-                        dismiss()
+                        handingOff = true
+                        Task {
+                            defer { handingOff = false }
+                            do {
+                                try await model.handOffToBooks(result.url)
+                                model.notice = "Hörbuch an Apple Bücher übergeben."
+                                dismiss()
+                            } catch {
+                                retryError = error.localizedDescription
+                            }
+                        }
                     } label: {
-                        Label("Zu Apple Bücher hinzufügen", systemImage: "books.vertical")
+                        Label(result.booksError != nil || retryError != nil ? "Übergabe erneut versuchen" : "Zu Apple Bücher hinzufügen",
+                              systemImage: "books.vertical")
                     }
+                    .disabled(handingOff)
                     .keyboardShortcut(.defaultAction)
                 }
             }

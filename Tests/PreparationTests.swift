@@ -58,14 +58,125 @@ final class PreparationTests: XCTestCase {
         XCTAssertEqual(draft.speech(in: chapter), [SpeechExcerpt(text: text)])
     }
 
+    // A pair of these sentences is longer than a speech section, so each is its own section.
+    private func passage(_ opening: String) -> String {
+        opening + " " + String(repeating: "Wort ", count: 49) + "endet."
+    }
+
+    func testMovedApprovedSectionSurvivesLegacyProjectAndFurtherEdits() throws {
+        let a = passage("Erstens"), b = passage("Zweitens"), c = passage("Drittens")
+        var chapter = Chapter(title: "Beispiel", text: [a, b].joined(separator: " "))
+        var draft = makeDraft([chapter])
+        draft.listening.mode = .adapted
+        let sections = draft.preparationSections(in: chapter)
+        XCTAssertEqual(sections.map(\.text), [a, b])
+        let edit = ListeningEdit(text: "Als Zweites.", direction: "Langsam.", note: "")
+        draft.listening.edits[sections[1].id] = SectionReview(suggestion: edit, accepted: edit, preparedWith: draft.listening.recipe)
+        draft = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(draft))
+        draft.recoverUnassignedReviews()
+
+        chapter.text = [c, a, b].joined(separator: " ")
+        XCTAssertFalse(draft.replaceChapter(at: 0, with: chapter))
+        XCTAssertEqual(draft.speech(in: chapter).last, SpeechExcerpt(text: edit.text, direction: edit.direction))
+        XCTAssertEqual(draft.listening.edits.count, 1)
+        chapter.text = [c, a, b + " Geändert."].joined(separator: " ")
+        draft.replaceChapter(at: 0, with: chapter)
+        XCTAssertTrue(draft.speech(in: chapter).last?.text.contains("Geändert.") == true)
+        chapter.text = [b, a].joined(separator: " ")
+        draft.replaceChapter(at: 0, with: chapter)
+        XCTAssertEqual(draft.speech(in: chapter).first?.text, edit.text)
+        XCTAssertNil(draft.listening.unassigned)
+    }
+
+    func testAmbiguousRepetitionNeedsExplicitAssignmentAndSurvivesReopening() throws {
+        let a = passage("Refrain")
+        var chapter = Chapter(title: "Beispiel", text: a)
+        var draft = makeDraft([chapter])
+        draft.listening.mode = .adapted
+        let first = try XCTUnwrap(draft.preparationSections(in: chapter).first)
+        let edit = ListeningEdit(text: a, direction: "Flüstern.", note: "")
+        draft.listening.edits[first.id] = SectionReview(suggestion: edit, accepted: edit)
+        chapter.text = [a, a].joined(separator: " ")
+        XCTAssertTrue(draft.replaceChapter(at: 0, with: chapter))
+        draft = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(draft))
+        draft.recoverUnassignedReviews()
+
+        let sections = draft.preparationSections(in: chapter)
+        XCTAssertEqual(draft.speech(in: chapter).map(\.direction), ["", ""])
+        XCTAssertEqual(draft.listening.unassignedReviews(for: sections[1]).count, 1)
+        let pending = try XCTUnwrap(draft.listening.unassignedReviews(for: sections[1]).first)
+        XCTAssertEqual(draft.listening.unassignedReviews(for: sections[0]).map(\.id), [pending.id])
+        draft.listening.assign(pending, to: sections[1])
+        XCTAssertEqual(draft.speech(in: chapter).map(\.direction), ["", edit.direction])
+        XCTAssertTrue(draft.listening.unassignedReviews(for: sections[0]).isEmpty)
+    }
+
+    func testRepeatedPassagesFollowTheirDistinctNeighbours() throws {
+        let a = passage("Anfang"), r = passage("Refrain"), b = passage("Mitte"), c = passage("Ende")
+        var chapter = Chapter(title: "Beispiel", text: [a, r, b, r, c].joined(separator: " "))
+        var draft = makeDraft([chapter])
+        draft.listening.mode = .adapted
+        let sections = draft.preparationSections(in: chapter)
+        let edit = ListeningEdit(text: r, direction: "Deutlich.", note: "")
+        draft.listening.edits[sections[3].id] = SectionReview(suggestion: edit, accepted: edit)
+        chapter.text = [r, a, r, b, r, c].joined(separator: " ")
+        XCTAssertFalse(draft.replaceChapter(at: 0, with: chapter))
+        XCTAssertEqual(draft.speech(in: chapter).map(\.direction), ["", "", "", "", edit.direction, ""])
+    }
+
+    func testEarlierAlreadyShiftedProjectOffersReviewWithoutApplyingToACopy() throws {
+        let a = passage("Erstens"), b = passage("Zweitens"), c = passage("Drittens")
+        var chapter = Chapter(title: "Beispiel", text: [a, b].joined(separator: " "))
+        var draft = makeDraft([chapter])
+        draft.listening.mode = .adapted
+        let old = try XCTUnwrap(draft.preparationSections(in: chapter).last)
+        let edit = ListeningEdit(text: b, direction: "Langsam.", note: "")
+        draft.listening.edits[old.id] = SectionReview(suggestion: edit, accepted: edit)
+        // Simulate a saved pre-update draft that already contains the new chapter and the old key.
+        chapter.text = [c, a, b].joined(separator: " ")
+        var unique = draft
+        unique.book.chapters[0] = chapter
+        unique.recoverUnassignedReviews()
+        XCTAssertEqual(unique.speech(in: chapter).last?.direction, edit.direction)
+        XCTAssertNil(unique.listening.unassigned)
+
+        chapter.text = [c, a, b, b].joined(separator: " ")
+        draft.book.chapters[0] = chapter
+        draft = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(draft))
+        draft.recoverUnassignedReviews()
+        XCTAssertEqual(draft.speech(in: chapter).map(\.direction), ["", "", "", ""])
+        let section = try XCTUnwrap(draft.preparationSections(in: chapter).last)
+        let record = try XCTUnwrap(draft.listening.unassignedReviews(for: section).first)
+        XCTAssertEqual(record.review.accepted, edit)
+        XCTAssertEqual(record.previousIndex, 1)
+        draft.listening.discard(record)
+        XCTAssertNil(draft.listening.unassigned)
+
+        // Two former copies at 1 and 2 shift to 2 and 3. Index 2 still exists but now
+        // describes the other copy, so even its seemingly exact record needs review.
+        var overlapping = makeDraft([chapter])
+        overlapping.listening.mode = .adapted
+        overlapping.listening.edits[old.id] = SectionReview(accepted: edit)
+        let previousCopy = PreparationSection(chapter: chapter, index: 2, text: b)
+        let otherEdit = ListeningEdit(text: b, direction: "Betont.", note: "")
+        overlapping.listening.edits[previousCopy.id] = SectionReview(accepted: otherEdit)
+        overlapping.recoverUnassignedReviews()
+        XCTAssertTrue(overlapping.listening.edits.isEmpty)
+        XCTAssertEqual(overlapping.listening.unassignedReviews(for: section).compactMap { $0.review.accepted }, [edit, otherEdit])
+    }
+
     func testDirectionStaysSeparateAndChangesOnlyCompatibleCacheKeys() {
         let original = SpeechExcerpt(text: "Ein kurzer Satz.")
         let directed = SpeechExcerpt(text: original.text, direction: "Ruhig vorlesen.")
         var voice = VoiceSettings()
         XCTAssertEqual(directed.cacheInput(for: .compact), original.cacheInput(for: .compact))
         XCTAssertEqual(directed.cacheInput(for: .design), original.cacheInput(for: .design))
-        XCTAssertNotEqual(directed.cacheInput(for: .custom), original.cacheInput(for: .custom))
-        XCTAssertTrue(voice.presetPrompt(sectionDirection: directed.direction).hasSuffix(directed.direction))
+        for kind in [VoiceModel.custom, .customBF16] {
+            voice.model = kind
+            XCTAssertNotEqual(directed.cacheInput(for: kind), original.cacheInput(for: kind))
+            XCTAssertEqual(voice.presetPrompt(sectionDirection: directed.direction),
+                           "\(voice.speaker), \(voice.instruction) \(directed.direction)")
+        }
         voice.model = .compact
         XCTAssertEqual(voice.presetPrompt(sectionDirection: directed.direction), voice.speaker)
     }

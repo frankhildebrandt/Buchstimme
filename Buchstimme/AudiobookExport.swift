@@ -15,9 +15,13 @@ struct ChapterMark: Sendable {
 enum AudiobookExport {
     static let sampleRate = 24_000
 
-    /// Encodes the chapters to an M4B file and returns the playing time in seconds.
+    enum ExistingFilePolicy: Sendable {
+        case replace, fail, useNumberedName
+    }
+
     @discardableResult
-    static func write(_ chapters: [RenderedChapter], for draft: Draft, to destination: URL, bitrate: Int = 48_000) throws -> TimeInterval {
+    static func write(_ chapters: [RenderedChapter], for draft: Draft, to destination: URL, bitrate: Int = 48_000,
+                      existingFile: ExistingFilePolicy = .replace) throws -> (url: URL, duration: TimeInterval) {
         let access = destination.startAccessingSecurityScopedResource()
         defer { if access { destination.stopAccessingSecurityScopedResource() } }
 
@@ -30,15 +34,26 @@ enum AudiobookExport {
         if metadata.narrator.trimmed.isEmpty { metadata.narrator = draft.voice.narratorName }
         try QuickTimeChapters.install(marks, frames: frames, metadata: metadata,
                                       cover: draft.book.cover, language: draft.voice.language, in: temporary)
-        try Task.checkCancellation()
-        let result = temporary.withUnsafeFileSystemRepresentation { source in
-            destination.withUnsafeFileSystemRepresentation { target in
-                guard let source, let target else { return EINVAL }
-                return Darwin.rename(source, target) == 0 ? 0 : errno
+        var targetURL = destination
+        var number = 1
+        while true {
+            try Task.checkCancellation()
+            let result = temporary.withUnsafeFileSystemRepresentation { source in
+                targetURL.withUnsafeFileSystemRepresentation { target in
+                    guard let source, let target else { return EINVAL }
+                    let status = existingFile == .replace ? Darwin.rename(source, target)
+                        : Darwin.renamex_np(source, target, UInt32(RENAME_EXCL))
+                    return status == 0 ? 0 : errno
+                }
             }
+            if result == 0 { return (targetURL, Double(frames) / Double(sampleRate)) }
+            guard result == EEXIST, existingFile == .useNumberedName else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(result))
+            }
+            number += 1
+            let stem = destination.deletingPathExtension().lastPathComponent
+            targetURL = parent.appendingPathComponent("\(stem) (\(number)).\(destination.pathExtension)")
         }
-        if result != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
-        return Double(frames) / Double(sampleRate)
     }
 
     private static func encode(_ chapters: [RenderedChapter], settings: ExportSettings, bitrate: Int,

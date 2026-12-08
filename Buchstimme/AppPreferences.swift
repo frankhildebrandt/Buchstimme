@@ -10,10 +10,13 @@ enum AppPreferences {
         static let bitrate = "export.bitrate"
         static let voiceDefaults = "standard.stimme"
         static let outputDefaults = "standard.ausgabe"
+        static let listeningDefaults = "standard.hoerfassung"
+        static let migratedLastSettings = "standard.letzteEinstellungenUebernommen"
         static let settingsTab = "einstellungen.bereich"
     }
 
     static let bitrates = [32_000, 48_000, 64_000]
+    static let projectsDirectory = URL.applicationSupportDirectory.appendingPathComponent("Buchstimme/Projekte", isDirectory: true)
 
     static func register(in defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
@@ -24,7 +27,9 @@ enum AppPreferences {
         ])
     }
 
-    static var restoreLastProject: Bool { UserDefaults.standard.bool(forKey: Key.restoreLastProject) }
+    static func shouldRestoreLastProject(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: Key.restoreLastProject) as? Bool ?? true
+    }
     static var notifyWhenDone: Bool { UserDefaults.standard.bool(forKey: Key.notifyWhenDone) }
     static var addToBooks: Bool { UserDefaults.standard.bool(forKey: Key.addToBooks) }
 
@@ -51,15 +56,30 @@ enum AppPreferences {
     static func resetExportFolder() { UserDefaults.standard.removeObject(forKey: Key.exportFolder) }
 
     static var voiceDefaults: VoiceSettings {
-        get { decode(VoiceSettings.self, forKey: Key.voiceDefaults) ?? VoiceSettings() }
+        get { portableVoice(in: .standard) }
         set {
-            var stored = newValue
-            stored.reference = nil
-            stored.referenceText = ""
-            stored.localCheckpoint = nil
-            stored.language = .auto
-            encode(stored, forKey: Key.voiceDefaults)
+            let previous = storedVoice(in: .standard)
+            var voice = newValue
+            voice.language = previous.language
+            voice.reference = previous.reference
+            voice.referenceText = previous.referenceText
+            voice.localCheckpoint = voice.model == previous.model ? previous.localCheckpoint : nil
+            encode(voice, forKey: Key.voiceDefaults)
         }
+    }
+
+    static func storedVoice(in defaults: UserDefaults) -> VoiceSettings {
+        decode(VoiceSettings.self, forKey: Key.voiceDefaults, in: defaults) ?? VoiceSettings()
+    }
+
+    static func portableVoice(in defaults: UserDefaults) -> VoiceSettings {
+        // Non-project callers, including the MCP exporter, have no access to project-local reference audio.
+        var voice = storedVoice(in: defaults)
+        voice.language = .auto
+        voice.reference = nil
+        voice.referenceText = ""
+        voice.localCheckpoint = nil
+        return voice
     }
 
     static var outputDefaults: ExportSettings {
@@ -67,29 +87,24 @@ enum AppPreferences {
         set { encode(newValue, forKey: Key.outputDefaults) }
     }
 
-    static func resetVoiceDefaults() {
-        UserDefaults.standard.removeObject(forKey: Key.voiceDefaults)
-        UserDefaults.standard.removeObject(forKey: Key.outputDefaults)
-    }
-
-    private static func decode<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+    static func decode<T: Decodable>(_ type: T.Type, forKey key: String, in defaults: UserDefaults = .standard) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    private static func encode<T: Encodable>(_ value: T, forKey key: String) {
-        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: key) }
+    static func encode<T: Encodable>(_ value: T, forKey key: String, in defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
     }
 }
 
 extension Draft {
     /// A new project that starts from the saved default voice and output settings.
-    static func new(for book: Book) -> Draft {
+    static func new(for book: Book, defaults: UserDefaults = .standard) -> Draft {
         var draft = Draft(book: book)
         let language = draft.voice.language
-        draft.voice = AppPreferences.voiceDefaults
+        draft.voice = AppPreferences.portableVoice(in: defaults)
         draft.voice.language = language
-        draft.output = AppPreferences.outputDefaults
+        draft.output = AppPreferences.decode(ExportSettings.self, forKey: AppPreferences.Key.outputDefaults, in: defaults) ?? ExportSettings()
         return draft
     }
 }

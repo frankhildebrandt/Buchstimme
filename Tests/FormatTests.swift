@@ -52,6 +52,8 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(book.chapters.map(\.title), ["Ankunft", "Überfahrt", "Ende"])
         let arrival = try XCTUnwrap(book.chapters.first { $0.title == "Ankunft" }).text
         XCTAssertTrue(arrival.contains("Das erste Boot legte an."))
+        XCTAssertTrue(arrival.contains("Heute ist Montag. Das Segelboot legt ab."))
+        XCTAssertTrue(arrival.contains("Wind & Wetter an Deck."))
         XCTAssertFalse(arrival.contains("Zweiter Abschnitt"))
         XCTAssertFalse(arrival.contains("[1]"))
         XCTAssertTrue(try XCTUnwrap(book.chapters.first { $0.title == "Überfahrt" }).text.contains("Das Schiff fuhr bei Nacht."))
@@ -71,7 +73,8 @@ final class FormatTests: XCTestCase {
         var page = CGRect(x: 0, y: 0, width: 620, height: 400)
         let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &page, [kCGPDFContextTitle: "A short book"] as CFDictionary))
         context.beginPDFPage(nil)
-        writeLine("The first chapter begins", into: context)
+        let nativeText = "The first chapter begins — déjà vu!"
+        writeLine(nativeText, into: context)
         context.endPDFPage()
 
         let raster = try XCTUnwrap(CGContext(data: nil, width: 620, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
@@ -83,20 +86,30 @@ final class FormatTests: XCTestCase {
         context.beginPDFPage(nil)
         context.draw(scanned, in: page)
         context.endPDFPage()
+        let header = "Seite 3 — geprüft"
+        let footer = "© Archiv"
+        context.beginPDFPage(nil)
+        context.draw(scanned, in: page)
+        writeLine(header, into: context, y: 340)
+        writeLine(footer, into: context, y: 40)
+        context.endPDFPage()
         let bookmarks = [
             [kCGPDFOutlineTitle as String: "Beginn", kCGPDFOutlineDestination as String: 1],
-            [kCGPDFOutlineTitle as String: "Scan", kCGPDFOutlineDestination as String: 2]
+            [kCGPDFOutlineTitle as String: "Scan", kCGPDFOutlineDestination as String: 2],
+            [kCGPDFOutlineTitle as String: "Mischseite", kCGPDFOutlineDestination as String: 3]
         ]
         CGPDFContextSetOutline(context, [kCGPDFOutlineChildren as String: bookmarks] as CFDictionary)
         context.closePDF()
 
         let book = try BookImport.read(url) { _ in }
         XCTAssertEqual(book.metadata.title, "A short book")
-        XCTAssertEqual(book.chapters.map(\.title), ["Beginn", "Scan"])
-        XCTAssertTrue(try XCTUnwrap(book.chapters.first { $0.title == "Beginn" }).text.contains("The first chapter begins"))
+        XCTAssertEqual(book.chapters.map(\.title), ["Beginn", "Scan", "Mischseite"])
+        XCTAssertEqual(try XCTUnwrap(book.chapters.first { $0.title == "Beginn" }).text, nativeText)
         XCTAssertTrue(try XCTUnwrap(book.chapters.first { $0.title == "Scan" }).text.contains(title))
+        let hybrid = try XCTUnwrap(book.chapters.first { $0.title == "Mischseite" }).text
+        XCTAssertEqual(hybrid.split(whereSeparator: \.isWhitespace).joined(separator: " "), [header, title, footer].joined(separator: " "))
         XCTAssertNotNil(book.cover)
-        XCTAssertTrue(book.importNotes.contains("Texterkennung auf 1 Seite."))
+        XCTAssertTrue(book.importNotes.contains("Texterkennung auf 2 Seiten."))
     }
 
     func testM4BReadsInAppleMediaFramework() async throws {
@@ -185,9 +198,12 @@ final class FormatTests: XCTestCase {
         </html>
         """)
         try add("Book/Teil 1.xhtml", """
+        <!DOCTYPE html [<!ENTITY nbsp "&#160;">]>
         <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
           <body>
             <h1 id="eins">Erster Abschnitt</h1><p>Das erste Boot legte an.<a epub:type="noteref">[1]</a></p>
+            <p><span>Heute</span> <em>ist</em> <b>Montag</b>. Das <span>Segel</span><span>boot</span> legt ab.</p>
+            <p>Wind &amp; Wetter an&nbsp;Deck.</p>
             <h1 id="zwei">Zweiter Abschnitt</h1><p>Das Schiff fuhr bei Nacht.</p>
           </body>
         </html>
@@ -196,11 +212,11 @@ final class FormatTests: XCTestCase {
         return url
     }
 
-    private func writeLine(_ text: String, into context: CGContext) {
+    private func writeLine(_ text: String, into context: CGContext, y: CGFloat = 270) {
         let font = CTFontCreateWithName("Helvetica" as CFString, 32, nil)
         let line = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
         context.setFillColor(gray: 0, alpha: 1)
-        context.textPosition = CGPoint(x: 42, y: 270)
+        context.textPosition = CGPoint(x: 42, y: y)
         CTLineDraw(CTLineCreateWithAttributedString(line), context)
     }
 
@@ -238,7 +254,8 @@ final class MLXTests: XCTestCase {
                 draft.voice.reference = ReferenceAudio(file: name, name: name)
                 draft.voice.referenceText = chapters[0].text
             }
-            let preview = try await engine.preview(draft, chapter: chapters[0], workspace: workspace) { _ in }
+            let clips = try await engine.preview(draft, chapter: chapters[0], workspace: workspace) { _ in }
+            let preview = try XCTUnwrap(clips.first)
             XCTAssertTrue(PCM.isReadable(at: preview), kind.rawValue)
             if kind != .clone { reference = preview }
 

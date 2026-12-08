@@ -56,73 +56,75 @@ private struct GeneralSettings: View {
 }
 
 private struct VoiceDefaultsSettings: View {
-    @State private var voice = AppPreferences.voiceDefaults
-    @State private var output = AppPreferences.outputDefaults
+    @AppStorage(AppPreferences.Key.voiceDefaults) private var voiceData: Data?
+    @AppStorage(AppPreferences.Key.outputDefaults) private var outputData: Data?
+
+    private var voice: Binding<VoiceSettings> {
+        Binding(get: { voiceData.flatMap { try? JSONDecoder().decode(VoiceSettings.self, from: $0) } ?? VoiceSettings() },
+                set: { AppPreferences.voiceDefaults = $0 })
+    }
+
+    private var output: Binding<ExportSettings> {
+        Binding(get: { outputData.flatMap { try? JSONDecoder().decode(ExportSettings.self, from: $0) } ?? ExportSettings() },
+                set: { AppPreferences.outputDefaults = $0 })
+    }
 
     var body: some View {
         Form {
             Section {
-                Picker("Profil", selection: $voice.model) {
+                Picker("Profil", selection: voice.model) {
                     ForEach(VoiceModel.allCases) { model in Text(model.label).tag(model) }
                 }
-                if voice.model.isPreset {
-                    Picker("Stimme", selection: $voice.speaker) {
+                if voice.wrappedValue.model.isPreset {
+                    Picker("Stimme", selection: voice.speaker) {
                         ForEach(VoiceSettings.speakers, id: \.self) { speaker in
                             Text(speaker.replacingOccurrences(of: "_", with: " ")).tag(speaker)
                         }
                     }
                 }
-                if voice.model == .custom {
+                if voice.wrappedValue.model.usesSectionDirection {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Sprechstil")
-                        TextField("Sprechstil", text: $voice.instruction, axis: .vertical)
+                        TextField("Sprechstil", text: voice.instruction, axis: .vertical)
                             .labelsHidden()
                             .lineLimit(2...5)
                     }
                 }
-                if voice.model == .design {
+                if voice.wrappedValue.model == .design {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Stimmbeschreibung")
-                        TextField("Stimmbeschreibung", text: $voice.design, axis: .vertical)
+                        TextField("Stimmbeschreibung", text: voice.design, axis: .vertical)
                             .labelsHidden()
                             .lineLimit(2...5)
                     }
                 }
-                if voice.model == .clone {
-                    Text("Die Stimmprobe wählst du für jedes Buch im Inspektor.")
+                if voice.wrappedValue.model == .clone {
+                    Text("Die letzte Stimmprobe und ihr Wortlaut stehen auch für neue Bücher bereit.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Für neu geöffnete Bücher")
             } footer: {
-                Text("Die Sprache erkennt Buchstimme bei jedem Buch neu. Im Inspektor übernimmst du die Einstellungen eines Buchs mit „Als Standard für neue Bücher sichern“.")
+                Text("Neue Bücher übernehmen deine zuletzt gewählte Stimme. Mit „Automatisch“ im Sprachmenü erkennt Buchstimme die Sprache für jedes Buch neu.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Section("Pausen") {
-                SliderRow(label: "Zwischen Kapiteln", value: $output.chapterPause, range: 0...3, step: 0.05)
-                SliderRow(label: "Zwischen Abschnitten", value: $output.segmentPause, range: 0...1, step: 0.01)
+                SliderRow(label: "Zwischen Kapiteln", value: output.chapterPause, range: 0...3, step: 0.05)
+                SliderRow(label: "Zwischen Abschnitten", value: output.segmentPause, range: 0...1, step: 0.01)
             }
             Section {
                 HStack {
                     Spacer()
                     Button("Standard wiederherstellen") {
-                        AppPreferences.resetVoiceDefaults()
-                        voice = AppPreferences.voiceDefaults
-                        output = AppPreferences.outputDefaults
+                        LastEditorSettings(defaults: .standard, projects: AppPreferences.projectsDirectory).resetVoiceAndPauses()
                     }
                 }
             }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: voice.model) { _, _ in AppPreferences.voiceDefaults = voice }
-        .onChange(of: voice.speaker) { _, _ in AppPreferences.voiceDefaults = voice }
-        .onChange(of: voice.instruction) { _, _ in AppPreferences.voiceDefaults = voice }
-        .onChange(of: voice.design) { _, _ in AppPreferences.voiceDefaults = voice }
-        .onChange(of: output.chapterPause) { _, _ in AppPreferences.outputDefaults = output }
-        .onChange(of: output.segmentPause) { _, _ in AppPreferences.outputDefaults = output }
     }
 }
 

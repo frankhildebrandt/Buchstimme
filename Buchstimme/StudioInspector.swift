@@ -4,6 +4,8 @@ struct StudioInspector: View {
     @Bindable var model: EditorModel
     @Binding var draft: Draft
     @AppStorage(AppPreferences.Key.addToBooks) private var addToBooks = false
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(AppPreferences.Key.settingsTab) private var settingsTab = SettingsTab.general
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +27,7 @@ struct StudioInspector: View {
                 case .book:
                     book
                 case .export:
+                    readingMode
                     exportActions
                     pauses
                 }
@@ -41,14 +44,30 @@ struct StudioInspector: View {
             }
             .labelsHidden()
             if draft.listening.mode == .adapted {
+                PreparationControls(listening: $draft.listening)
+                if let details = draft.listening.cloudDisclosure {
+                    Text(details).font(.caption).foregroundStyle(.secondary)
+                    Button("API-Einstellungen …") {
+                        settingsTab = .preparation
+                        openSettings()
+                    }
+                }
+                if draft.listening.options.isEnabled {
+                    Text("Beim Export werden die enthaltenen Kapitel automatisch aufbereitet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Aktiviere Sprechtext oder Regiehinweise für die automatische Aufbereitung.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Button("Hörfassung prüfen …") { model.reviewPreparation() }
                     .disabled(!model.canReviewPreparation)
+            } else {
+                Text("Der Text wird so gesprochen, wie er im Editor steht.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Text(draft.listening.mode == .original
-                 ? "Der Text wird so gesprochen, wie er im Editor steht."
-                 : "Ein Sprachmodell schlägt eine hörfreundliche Fassung vor, die du prüfst.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -72,11 +91,18 @@ struct StudioInspector: View {
                 ForEach(VoiceLanguage.allCases) { language in Text(language.label).tag(language) }
             }
             if draft.voice.localCheckpoint == nil {
-                Text(draft.voice.model == .design
-                     ? "Der Stimmentwurf verwendet zwei Modelle. Die App lädt sie bei der ersten Verwendung."
-                     : "Die App lädt das Modell bei der ersten Verwendung.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Group {
+                    switch draft.voice.model {
+                    case .design:
+                        Text("Der Stimmentwurf verwendet zwei Modelle. Die App lädt sie bei der ersten Verwendung.")
+                    case .customBF16:
+                        Text("Beim ersten Einsatz lädt die App rund 4,5 GB.")
+                    default:
+                        Text("Die App lädt das Modell bei der ersten Verwendung.")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
         }
         if draft.voice.model.isPreset {
@@ -87,7 +113,7 @@ struct StudioInspector: View {
                     }
                 }
             }
-            if draft.voice.model == .custom {
+            if draft.voice.model.usesSectionDirection {
                 Section("Sprechstil") {
                     TextField("Sprechstil", text: $draft.voice.instruction,
                               prompt: Text("z. B. ruhig, warm und deutlich"), axis: .vertical)
@@ -255,5 +281,40 @@ struct StudioInspector: View {
                 .accessibilityLabel(label)
         }
         .padding(.vertical, 2)
+    }
+}
+
+struct PreparationControls: View {
+    @Binding var listening: ListeningProject
+
+    var body: some View {
+        Picker("Aufbereitung mit", selection: $listening.provider) {
+            ForEach(PreparationProvider.allCases) { provider in Text(provider.label).tag(provider) }
+        }
+        Toggle("Sprechtext bearbeiten", isOn: $listening.options.reviseText)
+        Picker("Regiehinweise", selection: $listening.options.directions) {
+            ForEach(DirectionPolicy.allCases) { policy in Text(policy.label).tag(policy) }
+        }
+    }
+}
+
+extension ListeningProject {
+    var settingsSummary: String {
+        let source = provider == .local ? "Lokal" : provider.label
+        let wording = options.reviseText ? "Sprechtext" : "Originaltext"
+        let direction: String
+        switch options.directions {
+        case .off: direction = "Regie aus"
+        case .whenHelpful: direction = "Regie bei Bedarf"
+        case .everySection: direction = "Regie für jeden Abschnitt"
+        }
+        return "\(source) · \(wording) · \(direction)"
+    }
+
+    var cloudDisclosure: String? {
+        guard provider != .local, options.isEnabled else { return nil }
+        return options.reviseText
+            ? "\(provider.label) erhält Abschnittstext, Kapiteltitel und kurze Nachbarpassagen, für Bildbeschreibungen auch die jeweilige Grafik."
+            : "\(provider.label) erhält Abschnittstext, Kapiteltitel und kurze Nachbarpassagen für die Regie."
     }
 }

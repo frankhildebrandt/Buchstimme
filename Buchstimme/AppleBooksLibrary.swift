@@ -59,6 +59,7 @@ struct AppleBooksLibrary: Sendable {
                 switch format {
                 case .epub: metadata = try? EPUBImport.metadata(for: url)
                 case .pdf: metadata = try? PDFImport.metadata(for: url)
+                case .markdown, .docx: continue
                 }
                 if let metadata {
                     titles.append(LibraryTitle(url: url, folder: folder, format: format, title: metadata.title, author: metadata.author))

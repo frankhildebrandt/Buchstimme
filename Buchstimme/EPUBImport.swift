@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import libxml2
 import ZIPFoundation
 
 enum EPUBImport {
@@ -24,6 +25,7 @@ enum EPUBImport {
         let titles = Dictionary(grouping: toc, by: \.link.path)
         var chapters: [Chapter] = []
         var unreadable = 0
+        let figures = FigureImport()
 
         for (index, item) in readingOrder.enumerated() {
             try Task.checkCancellation()
@@ -36,8 +38,15 @@ enum EPUBImport {
                 continue
             }
             let body = root.element("body") ?? root
-            var content = SpokenHTML()
+            var content = SpokenHTML { caption, reference, vector in
+                figures.figure(caption: caption) {
+                    if let vector { return Data(vector.xmlString.utf8) }
+                    guard let reference, let target = resolve(reference, in: link.path) else { return nil }
+                    return try? source.data(target.path)
+                }
+            }
             content.visit(body)
+            try Task.checkCancellation()
             let entries = titles[link.path] ?? []
             let heading = body.elements(named: ["h1", "h2", "h3"]).first?.stringValue?.narrationText
             chapters.append(contentsOf: split(content, using: entries, heading: heading, after: chapters.count))
@@ -53,7 +62,7 @@ enum EPUBImport {
             $0.tokens("type").contains("cover")
         }?.attribute("href")
         let cover = coverImage(coverItem?.attribute("href") ?? guideCover, in: packagePath, source: source)
-        let notes = unreadable > 0 ? ["\(unreadable) EPUB-Abschnitte konnten nicht gelesen werden."] : []
+        let notes = (unreadable > 0 ? ["\(unreadable) EPUB-Abschnitte konnten nicht gelesen werden."] : []) + figures.notes
         return Book(metadata: metadata(meta, for: url), chapters: chapters, cover: cover,
                     sourceName: url.lastPathComponent, format: .epub, importNotes: notes)
     }
@@ -144,6 +153,20 @@ enum EPUBImport {
 
     private static func split(_ content: SpokenHTML, using entries: [TOCEntry], heading: String?, after count: Int) -> [Chapter] {
         let text = content.text as NSString
+        var figures = content.figures[...]
+        var headings = content.headings[...]
+        func chapter(_ title: String, from start: Int, to end: Int) -> Chapter? {
+            let body = text.substring(with: NSRange(location: start, length: end - start)).narrationText
+            let images = figures.prefix { $0.offset < end }.map(\.value)
+            let labels = headings.prefix { $0.offset < end }.map(\.value)
+            figures = figures.dropFirst(images.count)
+            headings = headings.dropFirst(labels.count)
+            guard !body.isEmpty else { return nil }
+            var chapter = Chapter(title: title, text: body)
+            chapter.figures = images.isEmpty ? nil : images
+            chapter.headings = labels.isEmpty ? nil : labels
+            return chapter
+        }
         var seen: Set<Int> = []
         let starts = entries.compactMap { entry -> (offset: Int, title: String)? in
             let offset = entry.link.fragment.flatMap { content.anchors[$0] } ?? (entry.link.fragment == nil ? 0 : nil)
@@ -151,14 +174,13 @@ enum EPUBImport {
             return (offset, entry.title)
         }.sorted { $0.offset < $1.offset }
         guard !starts.isEmpty else {
-            let body = content.text.narrationText
-            return body.isEmpty ? [] : [Chapter(title: entries.first?.title ?? heading ?? "Abschnitt \(count + 1)", text: body)]
+            let title = entries.first?.title ?? heading ?? "Abschnitt \(count + 1)"
+            return chapter(title, from: 0, to: text.length).map { [$0] } ?? []
         }
         return starts.enumerated().compactMap { index, marker in
             let start = index == 0 ? 0 : marker.offset
             let end = index + 1 < starts.count ? starts[index + 1].offset : text.length
-            let body = text.substring(with: NSRange(location: start, length: end - start)).narrationText
-            return body.isEmpty ? nil : Chapter(title: marker.title, text: body)
+            return chapter(marker.title, from: start, to: end)
         }
     }
 
@@ -175,9 +197,55 @@ enum EPUBImport {
     }
 
     private static func parseHTML(_ data: Data) throws -> XMLDocument {
-        let options: XMLNode.Options = [.nodeLoadExternalEntitiesNever]
-        if let document = try? XMLDocument(data: data, options: options) { return document }
-        return try XMLDocument(data: data, options: options.union(.documentTidyHTML))
+        // Foundation's XML reader drops whitespace-only nodes between inline elements.
+        let options = Int32(XML_PARSE_NONET.rawValue | XML_PARSE_NOERROR.rawValue | XML_PARSE_NOWARNING.rawValue)
+        let parsed = data.withUnsafeBytes { buffer in
+            xmlReadMemory(buffer.bindMemory(to: CChar.self).baseAddress, Int32(buffer.count), nil, nil, options)
+        }
+        if let parsed {
+            defer { xmlFreeDoc(parsed) }
+            if let root = xmlDocGetRootElement(parsed) { return XMLDocument(rootElement: htmlElement(root, in: parsed)) }
+        }
+        let fallback: XMLNode.Options = [.nodeLoadExternalEntitiesNever]
+        if let document = try? XMLDocument(data: data, options: fallback) { return document }
+        return try XMLDocument(data: data, options: fallback.union(.documentTidyHTML))
+    }
+
+    private static func htmlElement(_ node: xmlNodePtr, in document: xmlDocPtr) -> XMLElement {
+        let element = XMLElement(name: String(cString: node.pointee.name))
+        var attributes: [String: String] = [:]
+        var attribute = node.pointee.properties
+        while let item = attribute {
+            let localName = String(cString: item.pointee.name)
+            let prefix = item.pointee.ns?.pointee.prefix.map { String(cString: $0) }
+            let name = prefix.map { $0 + ":" + localName } ?? localName
+            if let value = xmlNodeListGetString(document, item.pointee.children, 1) {
+                attributes[name] = String(cString: value)
+                xmlFree(value)
+            } else {
+                attributes[name] = ""
+            }
+            attribute = item.pointee.next
+        }
+        element.setAttributesWith(attributes)
+
+        var child = node.pointee.children
+        while let item = child {
+            switch item.pointee.type {
+            case XML_ELEMENT_NODE:
+                element.addChild(htmlElement(item, in: document))
+            case XML_TEXT_NODE, XML_CDATA_SECTION_NODE, XML_ENTITY_REF_NODE:
+                if let value = xmlNodeGetContent(item) {
+                    let text = XMLNode(kind: .text)
+                    text.stringValue = String(cString: value)
+                    xmlFree(value)
+                    element.addChild(text)
+                }
+            default: break
+            }
+            child = item.pointee.next
+        }
+        return element
     }
 
     private static func resolve(_ href: String, in source: String) -> Link? {
@@ -254,7 +322,8 @@ private enum EPUBSource {
 }
 
 private struct SpokenHTML {
-    private static let ignored: Set<String> = ["script", "style", "nav", "svg", "canvas", "rt", "rp", "head"]
+    private static let ignored: Set<String> = ["script", "style", "nav", "canvas", "rt", "rp", "head"]
+    private static let headingTags: Set<String> = ["h1", "h2", "h3", "h4", "h5", "h6"]
     private static let blocks: Set<String> = [
         "article", "aside", "blockquote", "caption", "dd", "div", "dt", "figcaption", "h1", "h2", "h3",
         "h4", "h5", "h6", "hr", "li", "p", "pre", "section", "table", "tr"
@@ -262,9 +331,14 @@ private struct SpokenHTML {
 
     var text = ""
     var anchors: [String: Int] = [:]
+    var figures: [(offset: Int, value: BookFigure)] = []
+    var headings: [(offset: Int, value: String)] = []
     private var length = 0
+    private let figure: (String, String?, XMLElement?) -> BookFigure?
 
-    mutating func visit(_ node: XMLNode) {
+    init(figure: @escaping (String, String?, XMLElement?) -> BookFigure?) { self.figure = figure }
+
+    mutating func visit(_ node: XMLNode, caption: String? = nil) {
         if node.kind == .text {
             let value = (node.stringValue ?? "").replacingOccurrences(of: "[\\t\\r\\n]+", with: " ", options: .regularExpression)
             append(value)
@@ -278,7 +352,38 @@ private struct SpokenHTML {
         if let id = element.attribute("id") ?? (name == "a" ? element.attribute("name") : nil) {
             anchors[id] = anchors[id] ?? length
         }
-        for child in element.children ?? [] { visit(child) }
+        if name == "img" || name == "svg" {
+            guard !element.tokens("role").contains(where: { ["presentation", "none"].contains($0) }) else { return }
+            let alt = element.attribute("alt") ?? element.attribute("aria-label") ?? element.text("desc")
+                ?? element.text("title") ?? element.attribute("title")
+            guard alt?.trimmed.isEmpty != true || caption != nil else { return }
+            let reference = name == "img" ? element.attribute("src")
+                : element.elements(named: ["image"]).first?.attribute("href")
+            let descriptions = [alt, caption].compactMap { $0?.narrationText }.filter { !$0.isEmpty }
+            let description = descriptions.first == descriptions.last ? descriptions.first ?? "" : descriptions.joined(separator: "\n")
+            let vector = name == "svg" && reference == nil ? element : nil
+            if let image = figure(description, reference, vector) {
+                append("\n\n")
+                figures.append((length, image))
+                append(image.marker + "\n\n")
+            }
+            return
+        }
+        let start = length
+        let textStart = text.endIndex
+        if name == "figure", let label = element.element("figcaption"),
+           let value = label.stringValue?.narrationText, !value.isEmpty,
+           element.elements(named: ["img", "svg"]).count == 1 {
+            let previous = figures.count
+            for child in element.children ?? [] where child !== label { visit(child, caption: value) }
+            if figures.count == previous { visit(label) }
+        } else {
+            for child in element.children ?? [] { visit(child, caption: caption) }
+        }
+        if Self.headingTags.contains(name) {
+            let title = String(text[textStart...]).narrationText
+            if !title.isEmpty { headings.append((start, title)) }
+        }
         if Self.blocks.contains(name) { append("\n\n") }
         if name == "td" || name == "th" { append(" ") }
     }

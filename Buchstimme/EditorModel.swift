@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import Observation
+import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
@@ -21,10 +22,14 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 struct RenderState {
     var current: UUID?
     var finished: Set<UUID> = []
+    var preparing: UUID?
+    var preparationDetail: String?
+    var spokenFraction: Double?
 }
 
 enum PreviewSource: Equatable, Sendable {
     case chapter(UUID)
+    case selection(UUID)
     case original(String)
     case suggestion(String)
 }
@@ -35,12 +40,20 @@ final class EditorModel {
     private enum PreviewMaterial {
         case chapter(Chapter)
         case excerpt(SpeechExcerpt)
+        case selection(String)
     }
 
     var draft: Draft? {
-        didSet { scheduleSave() }
+        didSet {
+            lastSettings.rememberChanges(from: oldValue, to: draft)
+            scheduleSave()
+        }
     }
-    var selectedID: UUID?
+    private var lastSettings: LastEditorSettings { LastEditorSettings(defaults: defaults, projects: projects) }
+    var selectedID: UUID? {
+        didSet { if selectedID != oldValue { editorSelection = nil } }
+    }
+    var editorSelection: TextSelection?
     var recents: [RecentDraft] = []
     var activity: StudioActivity? {
         didSet { DockProgress.show(activity?.fraction) }
@@ -58,7 +71,8 @@ final class EditorModel {
     var preparationChapter: Chapter?
 
     @ObservationIgnored private let engine = VoiceEngine()
-    @ObservationIgnored private let textEngine = TextPreparationEngine()
+    @ObservationIgnored private let textEngine: TextPreparationEngine
+    @ObservationIgnored private let preparationBackend: (PreparationRecipe) throws -> TextPreparationEngine.Backend
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var operationID: UUID?
@@ -69,8 +83,11 @@ final class EditorModel {
     @ObservationIgnored private var estimator = ProgressEstimator()
     @ObservationIgnored private let projects: URL
 
-    init(projects: URL = URL.applicationSupportDirectory.appendingPathComponent("Buchstimme/Projekte", isDirectory: true),
-         defaults: UserDefaults = .standard) {
+    init(projects: URL = AppPreferences.projectsDirectory,
+         defaults: UserDefaults = .standard, textEngine: TextPreparationEngine = TextPreparationEngine(),
+         preparationBackend: @escaping (PreparationRecipe) throws -> TextPreparationEngine.Backend = TextPreparationEngine.Backend.configured(for:)) {
+        self.textEngine = textEngine
+        self.preparationBackend = preparationBackend
         self.projects = projects
         self.defaults = defaults
     }
@@ -80,6 +97,30 @@ final class EditorModel {
 
     var selectedChapter: Chapter? {
         draft?.book.chapters.first { $0.id == selectedID }
+    }
+
+    var selectedPreviewText: String? {
+        guard let editorSelection, !editorSelection.isInsertion, let text = selectedChapter?.text else { return nil }
+        let ranges: [Range<String.Index>]
+        switch editorSelection.indices {
+        case .selection(let range): ranges = [range]
+        case .multiSelection(let selection): ranges = Array(selection.ranges)
+        @unknown default: return nil
+        }
+        var passages: [Substring] = []
+        for range in ranges {
+            guard range.lowerBound >= text.startIndex, range.upperBound <= text.endIndex,
+                  let start = range.lowerBound.samePosition(in: text),
+                  let end = range.upperBound.samePosition(in: text) else { return nil }
+            passages.append(text[start..<end])
+        }
+        let words = selectedChapter?.originalSpeechText(passages.joined(separator: "\n\n")).trimmed ?? ""
+        return words.isEmpty ? nil : words
+    }
+
+    var previewTitle: String {
+        if isPlaying { return "Hörprobe stoppen" }
+        return selectedPreviewText == nil ? "Hörprobe" : "Markierung probehören"
     }
 
     var canExport: Bool {
@@ -92,6 +133,13 @@ final class EditorModel {
         !isBusy && draft?.voice.validationMessage == nil
             && selectedChapter?.text.contains { !$0.isWhitespace } == true
     }
+
+    var canPrepareBook: Bool {
+        guard !isBusy, let draft, draft.listening.options.isEnabled else { return false }
+        return draft.book.chapters.contains { $0.included && !$0.text.trimmed.isEmpty }
+    }
+
+    var canPrepareAndExport: Bool { canExport && draft?.listening.options.isEnabled == true }
 
     var canReviewPreparation: Bool {
         !isBusy && draft?.listening.mode == .adapted && selectedChapter?.text.contains { !$0.isWhitespace } == true
@@ -110,17 +158,18 @@ final class EditorModel {
            let decoded = try? JSONDecoder().decode([RecentDraft].self, from: stored) {
             recents = decoded
         }
-        guard AppPreferences.restoreLastProject, draft == nil, operation == nil, let recent = recents.first else { return }
+        lastSettings.migratePreviousInstallation(from: recents.map(\.id))
+        guard AppPreferences.shouldRestoreLastProject(in: defaults), draft == nil, operation == nil, let recent = recents.first else { return }
         reopen(recent)
     }
 
     func chooseBook() {
         guard !isBusy else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.epub, .pdf]
+        panel.allowedContentTypes = Book.Format.allCases.map(\.contentType)
         panel.allowsMultipleSelection = false
         panel.prompt = "Öffnen"
-        panel.message = "Wähle eine EPUB- oder PDF-Datei."
+        panel.message = "Wähle ein EPUB, PDF, Markdown- oder Word-Dokument (.docx)."
         if panel.runModal() == .OK, let url = panel.url { importBook(url) }
     }
 
@@ -147,6 +196,7 @@ final class EditorModel {
         }
         operation = Task { [weak self] in
             guard let self else { return }
+            defer { self.end(id) }
             do {
                 let book = try await withTaskCancellationHandler {
                     try await parser.value
@@ -154,15 +204,14 @@ final class EditorModel {
                     parser.cancel()
                 }
                 try Task.checkCancellation()
-                self.saveNow()
-                self.draft = Draft.new(for: book)
+                guard self.saveNow() else { return }
+                self.draft = self.lastSettings.newDraft(for: book)
                 self.selectedID = book.chapters.first?.id
                 self.inspectorTab = .voice
                 self.saveNow()
             } catch {
                 self.report(error, cancellation: "Import unterbrochen.")
             }
-            self.end(id)
         }
     }
 
@@ -170,8 +219,11 @@ final class EditorModel {
         guard !isBusy, draft?.id != recent.id else { return }
         do {
             let url = workspace(recent.id).appendingPathComponent("Projekt.json")
-            let decoded = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: url))
-            saveNow()
+            let decoder = JSONDecoder()
+            decoder.userInfo[BookFigure.directoryKey] = url.deletingLastPathComponent().appendingPathComponent("Abbildungen")
+            var decoded = try decoder.decode(Draft.self, from: Data(contentsOf: url))
+            decoded.recoverUnassignedReviews()
+            guard saveNow() else { return }
             stopPlayback()
             preparationChapter = nil
             draft = decoded
@@ -184,8 +236,7 @@ final class EditorModel {
     }
 
     func closeProject() {
-        guard !isBusy, draft != nil else { return }
-        saveNow()
+        guard !isBusy, draft != nil, saveNow() else { return }
         stopPlayback()
         preparationChapter = nil
         draft = nil
@@ -246,14 +297,15 @@ final class EditorModel {
     /// Stores the current voice and pauses as the starting point for books opened later.
     func saveVoiceAsDefault() {
         guard let draft else { return }
-        AppPreferences.voiceDefaults = draft.voice
-        AppPreferences.outputDefaults = draft.output
+        lastSettings.saveVoiceAndPauses(from: draft)
         notice = "Stimme und Pausen gelten jetzt für neu geöffnete Bücher."
     }
 
     func changeChapter(_ chapter: Chapter) {
-        guard let index = draft?.book.chapters.firstIndex(where: { $0.id == chapter.id }) else { return }
-        draft?.book.chapters[index] = chapter
+        guard !isBusy, let index = draft?.book.chapters.firstIndex(where: { $0.id == chapter.id }) else { return }
+        if draft?.replaceChapter(at: index, with: chapter) == true {
+            notice = "Prüfe in der Hörfassung von „\(chapter.title)“ die Zuordnung früherer Abschnitte."
+        }
     }
 
     func addChapter() {
@@ -323,10 +375,14 @@ final class EditorModel {
         }
     }
 
-    func preview() {
+    func preview(chapterOnly: Bool = false) {
         if isPlaying { stopPlayback(); return }
         guard canPreview, let draft, let chapter = selectedChapter else { return }
-        requestPreview(draft, material: .chapter(chapter), source: .chapter(chapter.id))
+        if !chapterOnly, let text = selectedPreviewText {
+            requestPreview(draft, material: .selection(text), source: .selection(chapter.id))
+        } else {
+            requestPreview(draft, material: .chapter(chapter), source: .chapter(chapter.id))
+        }
     }
 
     func reviewPreparation() {
@@ -341,132 +397,94 @@ final class EditorModel {
     }
 
     func prepareBook(automatically: Bool) {
+        guard canPrepareBook else { return }
+        if automatically { draft?.listening.mode = .adapted }
         startPreparation(sections: nil, regenerate: false, automatically: automatically)
+    }
+
+    private func preparationRun(for draft: Draft) -> BookPreparationRun {
+        BookPreparationRun(listening: draft.listening, engine: textEngine) { [self] recipe in
+            let backend = try preparationBackend(recipe)
+            if recipe.provider == .local { await engine.unload() }
+            else { await textEngine.unload() }
+            return backend
+        } checkpoint: { [self] listening in
+            guard self.draft?.id == draft.id else { throw CancellationError() }
+            self.draft?.listening = listening
+            guard saveNow() else { throw StudioError.message(errorMessage ?? "Hörfassung konnte nicht gespeichert werden.") }
+        }
     }
 
     private func startPreparation(sections: [PreparationSection]?, regenerate: Bool, automatically: Bool) {
         guard !isBusy, let draft, draft.listening.mode == .adapted, draft.listening.options.isEnabled else { return }
         stopPlayback()
-        saveNow()
-        let recipe = draft.listening.recipe
+        guard saveNow() else { return }
+        let run = preparationRun(for: draft)
         let id = begin("Textaufbereitung vorbereiten …", kind: .preparing)
         operation = Task { [weak self] in
             guard let self else { return }
             let activityToken = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Textaufbereitung")
-            var listening = draft.listening
-            var unsaved = 0
-            var nextSave = ContinuousClock.now + .seconds(15)
             defer {
-                if unsaved > 0 {
-                    self.draft?.listening = listening
-                    self.saveNow()
-                }
                 ProcessInfo.processInfo.endActivity(activityToken)
                 self.end(id)
             }
-
             do {
-                let targets = try await self.preparationTargets(sections, in: draft)
-                let requested = targets.filter { section in
-                    if regenerate { return true }
-                    let record = listening.edits[section.id]
-                    guard let known = record?.suggestion(matching: recipe) else { return true }
-                    let proposed = known.changes(section) ? known : nil
-                    return automatically && record?.accepted != proposed
-                }
-                guard !requested.isEmpty else {
-                    self.notice = "Die Aufbereitung ist auf dem aktuellen Stand."
-                    return
-                }
-
-                var backend: TextPreparationEngine.Backend?
-                var generated = 0
-                var accepted = 0
-                var rejected = 0
-                for (index, section) in requested.enumerated() {
-                    try Task.checkCancellation()
-                    let step = "Abschnitt \(index + 1) von \(requested.count) · \(section.chapterTitle)"
-                    let progress = Double(index) / Double(requested.count)
+                let targets: [PreparationSection]
+                if let sections { targets = sections }
+                else { targets = try await self.preparationTargets(in: draft) }
+                try await run.process(targets, purpose: automatically ? .automatic : .suggestions, regenerate: regenerate,
+                                      skipInvalid: sections == nil || targets.count > 1) { step in
+                    guard self.accepts(id) else { return }
                     let title = automatically ? "Hörfassung aufbereiten …" : "Vorschläge erstellen …"
-                    self.show(StudioActivity(title: title, detail: step, fraction: progress, kind: .preparing),
-                              work: (Double(index), Double(requested.count)), phase: "aufbereitung")
-                    var record = listening.edits[section.id] ?? SectionReview()
-                    let edit: ListeningEdit
-
-                    if !regenerate, let known = record.suggestion(matching: recipe) {
-                        edit = known
-                    } else {
-                        let configured: TextPreparationEngine.Backend
-                        if let backend {
-                            configured = backend
-                        } else {
-                            configured = try TextPreparationEngine.Backend.configured(for: recipe)
-                            if recipe.provider == .local { await self.engine.unload() }
-                            else { await self.textEngine.unload() }
-                            backend = configured
-                        }
-                        do {
-                            edit = try await self.textEngine.prepare(section, using: configured, options: recipe.options) {
-                                [weak self] title, fraction in
-                                guard let self, self.accepts(id) else { return }
-                                self.show(StudioActivity(title: title, detail: step, fraction: fraction, kind: .loading),
-                                          work: fraction.map { ($0, 1) }, phase: title)
-                            }
-                        } catch is InvalidPreparation where sections == nil || requested.count > 1 {
-                            rejected += 1
-                            continue
-                        }
-                        try Task.checkCancellation()
-                        record.suggestion = edit
-                        record.preparedWith = recipe
-                        generated += 1
-                    }
-
-                    let proposed = edit.changes(section) ? edit : nil
-                    if automatically && record.accepted != proposed {
-                        record.accepted = proposed
-                        accepted += 1
-                    }
-                    listening.edits[section.id] = record
-                    unsaved += 1
-
-                    if unsaved >= 8 || ContinuousClock.now >= nextSave {
-                        self.draft?.listening = listening
-                        self.saveNow()
-                        unsaved = 0
-                        nextSave = .now + .seconds(15)
-                    }
+                    self.showPreparation(step, title: title)
                 }
-                try Task.checkCancellation()
-                let summary = automatically ? "\(accepted) Abschnitte übernommen." : "\(generated) Vorschläge erstellt."
-                self.notice = rejected == 0 ? summary : "\(summary) \(rejected) Abschnitte ohne gültigen Vorschlag."
+                if run.generated == 0 && run.accepted == 0 && run.rejected == 0 {
+                    self.notice = "Die Aufbereitung ist auf dem aktuellen Stand."
+                } else {
+                    let summary = automatically ? "\(run.accepted) Abschnitte übernommen." : "\(run.generated) Vorschläge erstellt."
+                    self.notice = run.rejected == 0 ? summary : "\(summary) \(run.rejected) Abschnitte ohne gültigen Vorschlag."
+                }
             } catch {
                 self.report(error, cancellation: "Aufbereitung unterbrochen. Erneut starten, um fortzufahren.")
             }
         }
     }
 
-    private func preparationTargets(_ sections: [PreparationSection]?, in draft: Draft) async throws -> [PreparationSection] {
-        if let sections { return sections }
-        let scan = Task.detached(priority: .userInitiated) { try draft.preparationSectionsForBook() }
-        return try await withTaskCancellationHandler {
-            try await scan.value
-        } onCancel: {
-            scan.cancel()
+    private func preparationTargets(in draft: Draft, chapter: Chapter? = nil) async throws -> [PreparationSection] {
+        let scan = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            if let chapter { return draft.preparationSections(in: chapter) }
+            return try draft.preparationSectionsForBook()
+        }
+        return try await withTaskCancellationHandler { try await scan.value } onCancel: { scan.cancel() }
+    }
+
+    private func showPreparation(_ step: BookPreparationRun.Progress, title: String) {
+        let detail = "Abschnitt \(step.index + 1) von \(step.count) · \(step.section.chapterTitle)"
+        if let loading = step.loading {
+            show(StudioActivity(title: loading, detail: detail, fraction: step.fraction, kind: .loading),
+                 work: step.fraction.map { ($0, 1) }, phase: loading)
+        } else {
+            show(StudioActivity(title: title, detail: detail, fraction: Double(step.index) / Double(step.count), kind: .preparing),
+                 work: (Double(step.index), Double(step.count)), phase: "aufbereitung")
         }
     }
 
     func acceptPreparation(_ section: PreparationSection) {
         guard !isBusy, let listening = draft?.listening,
-              let edit = listening.edits[section.id]?.suggestion?.forReading(listening.options, section: section),
+              let edit = listening.edits[section.id]?.suggestion(matching: listening.recipe, for: section)?.forReading(listening.options, section: section),
               edit.changes(section) else { return }
         draft?.listening.edits[section.id]?.accepted = edit
+        draft?.listening.edits[section.id]?.manualChoice = .init(recipe: listening.recipe, context: section.contextKey)
         saveNow()
     }
 
     func useOriginal(_ section: PreparationSection) {
-        guard !isBusy else { return }
-        draft?.listening.edits[section.id]?.accepted = nil
+        guard !isBusy, let recipe = draft?.listening.recipe else { return }
+        var record = draft?.listening.edits[section.id] ?? SectionReview()
+        record.accepted = nil
+        record.manualChoice = .init(recipe: recipe, context: section.contextKey)
+        draft?.listening.edits[section.id] = record
         saveNow()
     }
 
@@ -480,7 +498,8 @@ final class EditorModel {
                   !edit.text.isEmpty else { return }
             excerpt = SpeechExcerpt(text: edit.text, direction: edit.direction)
         } else {
-            excerpt = SpeechExcerpt(text: section.text)
+            guard !section.originalText.isEmpty else { return }
+            excerpt = SpeechExcerpt(text: section.originalText)
         }
         requestPreview(draft, material: .excerpt(excerpt), source: source)
     }
@@ -495,15 +514,17 @@ final class EditorModel {
             do {
                 await self.textEngine.unload()
                 let update = self.progress(for: id)
-                let url: URL
+                let clips: [URL]
                 switch material {
                 case .chapter(let chapter):
-                    url = try await self.engine.preview(draft, chapter: chapter, workspace: directory, update: update)
+                    clips = try await self.engine.preview(draft, chapter: chapter, workspace: directory, update: update)
                 case .excerpt(let excerpt):
-                    url = try await self.engine.preview(draft, excerpt: excerpt, workspace: directory, update: update)
+                    clips = try await self.engine.previewPassage(draft, excerpt: excerpt, workspace: directory, update: update)
+                case .selection(let text):
+                    clips = try await self.engine.preview(draft, selectedText: text, workspace: directory, update: update)
                 }
                 try Task.checkCancellation()
-                try self.play(url, source: source)
+                try self.play(clips, source: source)
             } catch {
                 self.report(error, cancellation: "Hörprobe unterbrochen.")
             }
@@ -511,19 +532,19 @@ final class EditorModel {
         }
     }
 
-    func chooseExport() {
-        guard canExport, let draft else { return }
+    func chooseExport(preparing: Bool = false) {
+        guard preparing ? canPrepareAndExport : canExport, let draft else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "m4b", conformingTo: .audio) ?? .audio]
         panel.isExtensionHidden = false
         panel.canCreateDirectories = true
-        panel.prompt = "Exportieren"
-        panel.title = "Hörbuch exportieren"
+        panel.prompt = preparing ? "Aufbereiten und einsprechen" : "Exportieren"
+        panel.title = preparing ? "Hörfassung als M4B sichern" : "Hörbuch exportieren"
         let folder = draft.lastExport?.deletingLastPathComponent() ?? AppPreferences.exportFolder
         if FileManager.default.fileExists(atPath: folder.path) { panel.directoryURL = folder }
         panel.nameFieldStringValue = Self.filename(for: draft) + ".m4b"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        export(draft, to: url, addToBooks: AppPreferences.addToBooks && hasBooksApp)
+        export(to: url, existingFile: .replace, addToBooks: AppPreferences.addToBooks && hasBooksApp, preparing: preparing)
     }
 
     /// Exports into the export folder from the settings and adds the audiobook to Apple Books.
@@ -540,7 +561,8 @@ final class EditorModel {
             errorMessage = "Der Exportordner „\(folder.lastPathComponent)“ konnte nicht angelegt werden. \(error.localizedDescription)"
             return
         }
-        export(draft, to: folder.appendingPathComponent(Self.filename(for: draft) + ".m4b"), addToBooks: true)
+        export(to: folder.appendingPathComponent(Self.filename(for: draft) + ".m4b"),
+               existingFile: .useNumberedName, addToBooks: true)
     }
 
     private static func filename(for draft: Draft) -> String {
@@ -556,45 +578,59 @@ final class EditorModel {
         operation.cancel()
     }
 
-    /// Hands the audiobook to Apple Books, which adds it to the library.
-    func addToBooks(_ url: URL, activate: Bool = true) {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            errorMessage = "Die exportierte Datei befindet sich nicht mehr an diesem Ort."
-            return
-        }
-        guard let books = Self.booksApp else {
-            errorMessage = "Apple Bücher konnte auf diesem Mac nicht gefunden werden."
-            return
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = activate
-        NSWorkspace.shared.open([url], withApplicationAt: books, configuration: configuration) { [weak self] _, error in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let error {
-                    self.errorMessage = "Apple Bücher konnte das Hörbuch nicht übernehmen. \(error.localizedDescription)"
-                } else if self.exportResult == nil {
-                    self.notice = "„\(url.deletingPathExtension().lastPathComponent)“ an Apple Bücher übergeben."
-                }
+    func finishOperationForTermination() async -> Bool {
+        cancel()
+        await operation?.value
+        return saveNow()
+    }
+
+    func addToBooks(_ url: URL) {
+        Task {
+            do {
+                try await handOffToBooks(url)
+                notice = "„\(url.deletingPathExtension().lastPathComponent)“ an Apple Bücher übergeben."
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }
 
-    func saveNow() {
+    func handOffToBooks(_ url: URL, activate: Bool = true) async throws {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw StudioError.message("Die exportierte Datei befindet sich nicht mehr an diesem Ort.")
+        }
+        guard let books = Self.booksApp else {
+            throw StudioError.message("Apple Bücher konnte auf diesem Mac nicht gefunden werden.")
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = activate
+        do {
+            _ = try await NSWorkspace.shared.open([url], withApplicationAt: books, configuration: configuration)
+        } catch {
+            throw StudioError.message("Apple Bücher konnte das Hörbuch nicht übernehmen. \(error.localizedDescription)")
+        }
+    }
+
+    @discardableResult
+    func saveNow() -> Bool {
         autosave?.cancel()
         autosave = nil
-        guard let draft else { return }
+        guard let draft else { return true }
         do {
             let directory = workspace(draft.id)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let bytes = try JSONEncoder().encode(draft)
+            let encoder = JSONEncoder()
+            encoder.userInfo[BookFigure.directoryKey] = directory.appendingPathComponent("Abbildungen")
+            let bytes = try encoder.encode(draft)
             try bytes.write(to: directory.appendingPathComponent("Projekt.json"), options: .atomic)
             let recent = RecentDraft(id: draft.id, title: draft.book.metadata.title)
             recents.removeAll { $0.id == draft.id }
             recents.insert(recent, at: 0)
             defaults.set(try JSONEncoder().encode(recents), forKey: "recentProjects")
+            return true
         } catch {
             errorMessage = "Das Projekt konnte nicht lokal gespeichert werden. \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -608,9 +644,12 @@ final class EditorModel {
         }
     }
 
-    private func export(_ draft: Draft, to destination: URL, addToBooks: Bool) {
+    func export(to destination: URL, existingFile: AudiobookExport.ExistingFilePolicy, addToBooks: Bool, preparing: Bool = false) {
+        guard preparing ? canPrepareAndExport : canExport else { return }
+        if preparing { draft?.listening.mode = .adapted }
+        guard let draft else { return }
         stopPlayback()
-        saveNow()
+        guard saveNow() else { return }
         requestNotificationPermission()
         let id = begin("Hörbuch vorbereiten …", kind: .loading)
         rendering = RenderState()
@@ -620,25 +659,82 @@ final class EditorModel {
         operation = Task { [weak self] in
             guard let self else { return }
             do {
-                await self.textEngine.unload()
-                let summary = try await self.engine.render(draft, workspace: directory, to: destination, bitrate: bitrate,
-                                                           update: self.progress(for: id))
-                self.draft?.lastExport = destination
+                let summary = try await self.renderBook(draft, workspace: directory, to: destination, bitrate: bitrate,
+                                                        existingFile: existingFile, id: id)
+                self.draft?.lastExport = summary.url
                 self.saveNow()
-                let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-                if addToBooks { self.addToBooks(destination, activate: false) }
-                let result = ExportResult(url: destination, title: draft.book.metadata.title, author: draft.book.metadata.author,
+                let size = (try? summary.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                var result = ExportResult(url: summary.url, title: draft.book.metadata.title, author: draft.book.metadata.author,
                                           cover: draft.book.cover, duration: summary.duration, chapters: summary.chapters,
-                                          bytes: size, addedToBooks: addToBooks)
+                                          bytes: size, addedToBooks: false)
+                if addToBooks {
+                    do {
+                        try await self.handOffToBooks(summary.url, activate: false)
+                        result.addedToBooks = true
+                    } catch {
+                        result.booksError = error.localizedDescription
+                    }
+                }
                 self.exportResult = result
-                self.notice = addToBooks ? "Hörbuch exportiert und an Apple Bücher übergeben." : "Hörbuch exportiert."
+                self.notice = result.addedToBooks ? "Hörbuch exportiert und an Apple Bücher übergeben." : "Hörbuch exportiert."
                 self.announce(result)
             } catch {
-                self.report(error, cancellation: "Export unterbrochen. Fertige Sprachabschnitte bleiben gespeichert.")
+                self.report(error, cancellation: "Export unterbrochen. Fertige Hörfassungen und Sprachabschnitte sind für den nächsten Export gespeichert.")
             }
             self.rendering = nil
             self.end(id)
         }
+    }
+
+    private func renderBook(_ draft: Draft, workspace: URL, to destination: URL, bitrate: Int,
+                            existingFile: AudiobookExport.ExistingFilePolicy, id: UUID) async throws -> RenderSummary {
+        var source = draft
+        var prepareChapter: VoiceEngine.PrepareChapter?
+        if draft.listening.mode == .adapted && draft.listening.options.isEnabled {
+            let run = preparationRun(for: draft)
+            if run.recipe.provider == .local {
+                let sections = try await preparationTargets(in: draft)
+                try await run.process(sections, purpose: .export) { step in
+                    guard self.accepts(id) else { return }
+                    self.rendering?.preparing = step.section.chapterID
+                    self.showPreparation(step, title: "Hörfassung auf diesem Mac vorbereiten …")
+                }
+                rendering?.preparing = nil
+                source.listening = run.listening
+            } else {
+                prepareChapter = { chapter in
+                    try await self.prepareForSpeech(chapter, in: draft, run: run, id: id)
+                }
+            }
+        }
+        await textEngine.unload()
+        try Task.checkCancellation()
+        return try await engine.render(source, workspace: workspace, to: destination, bitrate: bitrate,
+                                       existingFile: existingFile, prepareChapter: prepareChapter, update: progress(for: id))
+    }
+
+    private func prepareForSpeech(_ chapter: Chapter, in draft: Draft, run: BookPreparationRun, id: UUID) async throws -> [SpeechExcerpt] {
+        let sections = try await preparationTargets(in: draft, chapter: chapter)
+        defer {
+            rendering?.preparing = nil
+            rendering?.preparationDetail = nil
+            activity?.concurrentPreparation = nil
+        }
+        try await run.process(sections, purpose: .export) { step in
+            guard self.accepts(id) else { return }
+            let detail = "\(run.recipe.provider.label) · \(chapter.title) · Abschnitt \(step.index + 1) von \(step.count)"
+            self.rendering?.preparing = chapter.id
+            self.rendering?.preparationDetail = detail
+            if self.rendering?.current != nil {
+                self.activity?.concurrentPreparation = detail
+            } else {
+                self.show(StudioActivity(title: "Kapitel wird aufbereitet …", detail: detail,
+                                         fraction: self.rendering?.spokenFraction, kind: .preparing))
+            }
+        }
+        var prepared = draft
+        prepared.listening = run.listening
+        return prepared.speech(in: chapter, sections: sections)
     }
 
     private func progress(for id: UUID) -> VoiceEngine.Update {
@@ -649,8 +745,10 @@ final class EditorModel {
                 let kind: StudioActivity.Kind = title.hasSuffix("laden …") ? .loading : .general
                 self.show(StudioActivity(title: title, fraction: fraction, kind: kind), work: fraction.map { ($0, 1) }, phase: title)
             case .speaking(let speech) where speech.chapterID == nil:
-                self.show(StudioActivity(title: "Hörprobe sprechen …", kind: .speaking))
+                let detail = speech.total > 1 ? "Abschnitt \(speech.finished + 1) von \(speech.total)" : nil
+                self.show(StudioActivity(title: "Hörprobe sprechen …", detail: detail, kind: .speaking))
             case .speaking(let speech):
+                self.rendering?.spokenFraction = speech.fractionCompleted
                 if var state = self.rendering, state.current != speech.chapterID {
                     if let current = state.current { state.finished.insert(current) }
                     state.current = speech.chapterID
@@ -660,13 +758,19 @@ final class EditorModel {
                     self.rendering?.finished.insert(current)
                     self.rendering?.current = nil
                 }
-                let detail = "Kapitel \(speech.chapterNumber) von \(speech.chapterCount) · Abschnitt "
-                    + "\(Formatting.number(min(speech.total, speech.finished + 1))) von \(Formatting.number(speech.total))"
+                let section = speech.total == 0 ? "ohne Sprechtext"
+                    : "Abschnitt \(Formatting.number(min(speech.total, speech.finished + 1))) von \(Formatting.number(speech.total))"
+                let detail = "Kapitel \(speech.chapterNumber) von \(speech.chapterCount) · " + section
                 let activity = StudioActivity(title: "Sprache erzeugen …", detail: detail,
-                                              fraction: Double(speech.finished) / Double(speech.total),
+                                              fraction: speech.fractionCompleted,
                                               kind: .speaking, speed: speech.realtimeFactor)
                 self.show(activity, work: speech.pendingTotal > 0 ? (Double(speech.pendingDone), Double(speech.pendingTotal)) : nil,
                           phase: "sprache")
+                if speech.countsCurrentChapter && speech.finished == speech.total,
+                   let next = self.rendering?.preparationDetail {
+                    self.show(StudioActivity(title: "Nächstes Kapitel wird aufbereitet …", detail: next,
+                                             fraction: speech.fractionCompleted, kind: .preparing))
+                }
             case .exporting:
                 self.show(StudioActivity(title: "M4B-Datei schreiben …", kind: .writing))
             }
@@ -675,6 +779,7 @@ final class EditorModel {
 
     private func show(_ next: StudioActivity, work: (done: Double, total: Double)? = nil, phase: String? = nil) {
         var next = next
+        if rendering?.current != nil { next.concurrentPreparation = rendering?.preparationDetail }
         if activity?.cancelling == true {
             next.cancelling = true
         } else if let work {
@@ -684,18 +789,18 @@ final class EditorModel {
     }
 
     private func requestNotificationPermission() {
-        guard AppPreferences.notifyWhenDone else { return }
+        guard defaults.bool(forKey: AppPreferences.Key.notifyWhenDone) else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     private func announce(_ result: ExportResult) {
         guard !NSApp.isActive else { return }
         NSApp.requestUserAttention(.informationalRequest)
-        guard AppPreferences.notifyWhenDone else { return }
+        guard defaults.bool(forKey: AppPreferences.Key.notifyWhenDone) else { return }
         let content = UNMutableNotificationContent()
         content.title = "Hörbuch fertig"
         content.body = "„\(result.title)“ · \(Formatting.duration(result.duration))"
-            + (result.addedToBooks ? " · in Apple Bücher" : "")
+            + (result.addedToBooks ? " · an Apple Bücher übergeben" : "")
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: result.id.uuidString, content: content, trigger: nil))
     }
@@ -730,22 +835,36 @@ final class EditorModel {
         }
     }
 
-    private func play(_ url: URL, source: PreviewSource) throws {
+    private func play(_ clips: [URL], source: PreviewSource) throws {
         stopPlayback()
-        let audio = try AVAudioPlayer(contentsOf: url)
-        guard audio.play() else { throw StudioError.message("Die Hörprobe konnte nicht abgespielt werden.") }
-        player = audio
+        guard let first = clips.first else { throw StudioError.message("Die Hörprobe enthält keinen Sprechtext.") }
+        try playClip(first)
         playingPreview = source
         playbackTimer = Task { [weak self] in
+            var remaining = clips.dropFirst().makeIterator()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
                 guard let self else { return }
                 if self.player?.isPlaying != true {
-                    self.stopPlayback()
-                    return
+                    guard let next = remaining.next() else {
+                        self.stopPlayback()
+                        return
+                    }
+                    do { try self.playClip(next) }
+                    catch {
+                        self.errorMessage = error.localizedDescription
+                        self.stopPlayback()
+                        return
+                    }
                 }
             }
         }
+    }
+
+    private func playClip(_ url: URL) throws {
+        let audio = try AVAudioPlayer(contentsOf: url)
+        guard audio.play() else { throw StudioError.message("Die Hörprobe konnte nicht abgespielt werden.") }
+        player = audio
     }
 
     func stopPlayback() {

@@ -12,15 +12,21 @@ struct SpeechProgress: Sendable {
     var chapterID: UUID?
     var chapterNumber = 1
     var chapterCount = 1
-    /// Sections of the whole book, including sections that were already spoken earlier.
+    /// Counts are per chapter when future chapters are still being prepared.
+    var countsCurrentChapter = false
     var finished: Int
     var total: Int
-    /// UTF-8 bytes that still had to be synthesized when this run started, used for the time estimate.
+    /// Work units for the ETA. Pipelined runs weight each chapter by its source text size.
     var pendingDone = 0
     var pendingTotal = 0
     /// Spoken audio and the time the model needed for it during this run.
     var audioSeconds = 0.0
     var synthesisSeconds = 0.0
+
+    var fractionCompleted: Double {
+        if countsCurrentChapter && pendingTotal > 0 { return Double(pendingDone) / Double(pendingTotal) }
+        return total > 0 ? Double(finished) / Double(total) : 0
+    }
 
     var realtimeFactor: Double? {
         synthesisSeconds > 5 && audioSeconds > 0 ? audioSeconds / synthesisSeconds : nil
@@ -28,6 +34,7 @@ struct SpeechProgress: Sendable {
 }
 
 struct RenderSummary: Sendable {
+    let url: URL
     let duration: TimeInterval
     let chapters: Int
 }
@@ -93,6 +100,7 @@ enum Segmentation {
 }
 
 actor VoiceEngine {
+    typealias PrepareChapter = @Sendable (Chapter) async throws -> [SpeechExcerpt]
     typealias Update = @MainActor @Sendable (NarrationProgress) -> Void
 
     private struct ActiveModel {
@@ -100,7 +108,7 @@ actor VoiceEngine {
         let model: Qwen3TTSModel
     }
 
-    private struct PreparedVoice {
+    private struct PreparedVoice: Sendable {
         let model: Qwen3TTSModel
         let prompt: String?
         let reference: Qwen3TTSModel.Qwen3TTSReferenceConditioning?
@@ -108,25 +116,53 @@ actor VoiceEngine {
 
     private var active: ActiveModel?
 
-    func preview(_ draft: Draft, chapter: Chapter, workspace: URL, update: @escaping Update) async throws -> URL {
-        let source = draft.listening.mode == .adapted
-            ? draft.speech(in: chapter).first ?? SpeechExcerpt(text: "")
-            : SpeechExcerpt(text: chapter.text)
-        let text = Segmentation.parts(source.text, language: draft.voice.language, limit: 170).first ?? ""
-        let excerpt = SpeechExcerpt(text: text, direction: source.direction)
-        return try await preview(draft, excerpt: excerpt, workspace: workspace, update: update)
+    func preview(_ draft: Draft, chapter: Chapter, workspace: URL, update: @escaping Update) async throws -> [URL] {
+        var excerpts: [SpeechExcerpt] = []
+        var remaining = 170
+        for source in draft.speech(in: chapter) {
+            guard remaining > 20 || excerpts.isEmpty else { break }
+            guard let text = Segmentation.parts(source.text, language: draft.voice.language, limit: remaining).first else { continue }
+            excerpts.append(SpeechExcerpt(text: text, direction: source.direction))
+            if text.count < source.text.count { break }
+            remaining -= text.count + 1
+        }
+        return try await preview(draft, excerpts: excerpts, workspace: workspace, update: update)
     }
 
     func preview(_ draft: Draft, excerpt: SpeechExcerpt, workspace: URL, update: @escaping Update) async throws -> URL {
-        guard !excerpt.text.trimmed.isEmpty else { throw StudioError.message("Dieser Abschnitt enthält keinen Text für die Hörprobe.") }
+        try await preview(draft, excerpts: [excerpt], workspace: workspace, update: update)[0]
+    }
+
+    func preview(_ draft: Draft, selectedText: String, workspace: URL, update: @escaping Update) async throws -> [URL] {
+        try await previewPassage(draft, excerpt: SpeechExcerpt(text: selectedText), workspace: workspace, update: update)
+    }
+
+    func previewPassage(_ draft: Draft, excerpt: SpeechExcerpt, workspace: URL, update: @escaping Update) async throws -> [URL] {
+        let excerpts = Segmentation.parts(excerpt.text, language: draft.voice.language).map { SpeechExcerpt(text: $0, direction: excerpt.direction) }
+        return try await preview(draft, excerpts: excerpts, workspace: workspace, update: update)
+    }
+
+    private func preview(_ draft: Draft, excerpts: [SpeechExcerpt], workspace: URL, update: @escaping Update) async throws -> [URL] {
+        guard !excerpts.isEmpty, excerpts.allSatisfy({ !$0.text.trimmed.isEmpty }) else {
+            throw StudioError.message("Dieser Abschnitt enthält keinen Text für die Hörprobe.")
+        }
         let cache = try cacheDirectory(in: workspace)
         let key = try digest(for: draft.voice)
-        let target = segmentURL(prefix: "abschnitt", text: excerpt.cacheInput(for: draft.voice.model), key: key, inside: cache)
-        if PCM.isReadable(at: target) { return target }
-        let voice = try await prepare(draft.voice, key: key, workspace: workspace, cache: cache, update: update)
-        await update(.speaking(SpeechProgress(chapter: "Hörprobe", finished: 0, total: 1)))
-        try await synthesize(excerpt, using: voice, settings: draft.voice, to: target)
-        return target
+        var voice: PreparedVoice?
+        var clips: [URL] = []
+        for excerpt in excerpts {
+            try Task.checkCancellation()
+            let target = segmentURL(prefix: "abschnitt", text: excerpt.cacheInput(for: draft.voice.model), key: key, inside: cache)
+            if !PCM.isReadable(at: target) {
+                if voice == nil { voice = try await prepare(draft.voice, key: key, workspace: workspace, cache: cache, update: update) }
+                if let voice {
+                    await update(.speaking(SpeechProgress(chapter: "Hörprobe", finished: clips.count, total: excerpts.count)))
+                    try await synthesize(excerpt, using: voice, settings: draft.voice, to: target)
+                }
+            }
+            clips.append(target)
+        }
+        return clips
     }
 
     func unload() {
@@ -135,80 +171,125 @@ actor VoiceEngine {
         Memory.clearCache()
     }
 
+    private struct Section {
+        let excerpt: SpeechExcerpt
+        let file: URL
+        let pending: Int
+    }
+
+    private struct RenderState: Sendable {
+        var progress: SpeechProgress
+        var voice: PreparedVoice?
+        var lastReport = ContinuousClock.now
+    }
+
     @discardableResult
     func render(_ draft: Draft, workspace: URL, to destination: URL, bitrate: Int = 48_000,
+                existingFile: AudiobookExport.ExistingFilePolicy = .replace, prepareChapter: PrepareChapter? = nil,
                 update: @escaping Update) async throws -> RenderSummary {
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Hörbuch erzeugen")
         defer { ProcessInfo.processInfo.endActivity(activity) }
-
-        struct Section {
-            let excerpt: SpeechExcerpt
-            let file: URL
-            let pending: Int
-        }
-        struct Job {
-            let id: UUID
-            let title: String
-            let sections: [Section]
-        }
-
         let cache = try cacheDirectory(in: workspace)
         let key = try digest(for: draft.voice)
-        let jobs = try draft.book.chapters.filter(\.included).compactMap { chapter -> Job? in
-            try Task.checkCancellation()
-            let parts = draft.speech(in: chapter)
-            guard !parts.isEmpty else { return nil }
-            let sections = parts.map { excerpt in
-                let file = segmentURL(prefix: "abschnitt", text: excerpt.cacheInput(for: draft.voice.model), key: key, inside: cache)
-                let cached = FileManager.default.fileExists(atPath: file.path)
-                return Section(excerpt: excerpt, file: file, pending: cached ? 0 : max(1, excerpt.text.utf8.count))
-            }
-            return Job(id: chapter.id, title: chapter.title.trimmed.isEmpty ? "Kapitel" : chapter.title.trimmed, sections: sections)
-        }
-        let total = jobs.reduce(0) { $0 + $1.sections.count }
-        guard total > 0 else { throw StudioError.message("Wähle mindestens ein Kapitel mit vorlesbarem Text aus.") }
-
-        var progress = SpeechProgress(chapter: jobs[0].title, chapterID: jobs[0].id, chapterCount: jobs.count, finished: 0, total: total)
-        progress.pendingTotal = jobs.reduce(0) { $0 + $1.sections.reduce(0) { $0 + $1.pending } }
-        var voice: PreparedVoice?
+        let chapters = draft.book.chapters.filter(\.included)
+        var state = RenderState(progress: SpeechProgress(chapter: "", chapterCount: chapters.count, finished: 0, total: 0))
         var rendered: [RenderedChapter] = []
-        var lastReport = ContinuousClock.now
-        for (number, job) in jobs.enumerated() {
-            progress.chapter = job.title
-            progress.chapterID = job.id
-            progress.chapterNumber = number + 1
-            await update(.speaking(progress))
-            var segments: [URL] = []
-            for section in job.sections {
+
+        if let prepareChapter {
+            // Section counts can change when a caption becomes a description or a repeat is omitted.
+            // Estimate the whole run with stable source sizes, then measure each ready chapter exactly.
+            let weights = chapters.map { max(1, $0.text.utf8.count) }
+            state.progress.pendingTotal = weights.reduce(0, +)
+            state.progress.countsCurrentChapter = true
+            rendered = try await ChapterPipeline.run(chapters, startingWith: state, prepare: prepareChapter) {
+                index, chapter, script, previous in
+                var current = previous
+                let sections = self.sections(for: script, model: draft.voice.model, key: key, cache: cache)
+                let result = try await self.speak(chapter, number: index + 1, sections: sections, weight: weights[index],
+                                                  state: &current, settings: draft.voice, key: key, workspace: workspace,
+                                                  cache: cache, update: update)
+                return (current, result)
+            }
+        } else {
+            let jobs = try chapters.compactMap { chapter -> (Chapter, [Section])? in
                 try Task.checkCancellation()
-                if !PCM.isReadable(at: section.file) {
-                    if voice == nil {
-                        voice = try await prepare(draft.voice, key: key, workspace: workspace, cache: cache, update: update)
-                        await update(.speaking(progress))
-                    }
-                    if let voice {
-                        let start = ContinuousClock.now
-                        progress.audioSeconds += try await synthesize(section.excerpt, using: voice, settings: draft.voice, to: section.file)
-                        let elapsed = ContinuousClock.now - start
-                        progress.synthesisSeconds += Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-                    }
-                }
-                segments.append(section.file)
-                progress.finished += 1
-                progress.pendingDone = min(progress.pendingTotal, progress.pendingDone + section.pending)
-                // Already spoken sections pass instantly, so their updates are throttled.
-                if section.pending > 0 || ContinuousClock.now - lastReport > .milliseconds(120) {
-                    lastReport = .now
-                    await update(.speaking(progress))
+                let parts = sections(for: draft.speech(in: chapter), model: draft.voice.model, key: key, cache: cache)
+                return parts.isEmpty ? nil : (chapter, parts)
+            }
+            state.progress.chapterCount = jobs.count
+            for (_, sections) in jobs {
+                state.progress.total += sections.count
+                state.progress.pendingTotal += sections.reduce(0) { $0 + $1.pending }
+            }
+            for (index, job) in jobs.enumerated() {
+                if let result = try await speak(job.0, number: index + 1, sections: job.1, weight: nil, state: &state,
+                                                settings: draft.voice, key: key, workspace: workspace, cache: cache, update: update) {
+                    rendered.append(result)
                 }
             }
-            rendered.append(RenderedChapter(title: job.title, segments: segments))
         }
-        await update(.speaking(progress))
         try Task.checkCancellation()
+        guard !rendered.isEmpty else { throw StudioError.message("Wähle mindestens ein Kapitel mit vorlesbarem Text aus.") }
         await update(.exporting)
-        let duration = try AudiobookExport.write(rendered, for: draft, to: destination, bitrate: bitrate)
-        return RenderSummary(duration: duration, chapters: rendered.count)
+        let file = try AudiobookExport.write(rendered, for: draft, to: destination, bitrate: bitrate, existingFile: existingFile)
+        return RenderSummary(url: file.url, duration: file.duration, chapters: rendered.count)
+    }
+
+    private nonisolated func sections(for script: [SpeechExcerpt], model: VoiceModel, key: String, cache: URL) -> [Section] {
+        script.map { excerpt in
+            let file = segmentURL(prefix: "abschnitt", text: excerpt.cacheInput(for: model), key: key, inside: cache)
+            let cached = FileManager.default.fileExists(atPath: file.path)
+            return Section(excerpt: excerpt, file: file, pending: cached ? 0 : max(1, excerpt.text.utf8.count))
+        }
+    }
+
+    private func speak(_ chapter: Chapter, number: Int, sections: [Section], weight: Int?, state: inout RenderState,
+                       settings: VoiceSettings, key: String, workspace: URL, cache: URL, update: @escaping Update) async throws -> RenderedChapter? {
+        try Task.checkCancellation()
+        let title = chapter.title.trimmed.isEmpty ? "Kapitel" : chapter.title.trimmed
+        let initialWork = state.progress.pendingDone
+        if weight != nil {
+            state.progress.total = sections.count
+            state.progress.finished = 0
+        }
+        state.progress.chapter = title
+        state.progress.chapterID = chapter.id
+        state.progress.chapterNumber = number
+        if let weight, sections.isEmpty {
+            state.progress.pendingDone += weight
+            await update(.speaking(state.progress))
+            return nil
+        }
+        await update(.speaking(state.progress))
+        var segments: [URL] = []
+        for (index, section) in sections.enumerated() {
+            try Task.checkCancellation()
+            if !PCM.isReadable(at: section.file) {
+                if state.voice == nil {
+                    state.voice = try await prepare(settings, key: key, workspace: workspace, cache: cache, update: update)
+                    await update(.speaking(state.progress))
+                }
+                if let voice = state.voice {
+                    let start = ContinuousClock.now
+                    state.progress.audioSeconds += try await synthesize(section.excerpt, using: voice, settings: settings, to: section.file)
+                    let elapsed = ContinuousClock.now - start
+                    state.progress.synthesisSeconds += Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+                }
+            }
+            segments.append(section.file)
+            state.progress.finished += 1
+            if let weight {
+                state.progress.pendingDone = initialWork + Int(Double(weight) * (Double(index + 1) / Double(sections.count)))
+            } else {
+                state.progress.pendingDone = min(state.progress.pendingTotal, state.progress.pendingDone + section.pending)
+            }
+            // Keep already cached audio quick to traverse while still reporting chapter completion.
+            if section.pending > 0 || index == sections.count - 1 || ContinuousClock.now - state.lastReport > .milliseconds(120) {
+                state.lastReport = .now
+                await update(.speaking(state.progress))
+            }
+        }
+        return RenderedChapter(title: title, segments: segments)
     }
 
     private func prepare(_ settings: VoiceSettings, key: String, workspace: URL, cache: URL, update: @escaping Update) async throws -> PreparedVoice {
@@ -216,7 +297,7 @@ actor VoiceEngine {
 
         let language = settings.language.modelLanguage
         switch settings.model {
-        case .custom, .compact:
+        case .custom, .customBF16, .compact:
             let model = try await load(settings.model, checkpoint: settings.localCheckpoint, key: key, update: update)
             return PreparedVoice(model: model, prompt: settings.presetPrompt(), reference: nil)
         case .clone:
@@ -333,7 +414,7 @@ actor VoiceEngine {
         return url
     }
 
-    private func segmentURL(prefix: String, text: String, key: String, inside cache: URL) -> URL {
+    private nonisolated func segmentURL(prefix: String, text: String, key: String, inside cache: URL) -> URL {
         let digest = Data((key + "\n" + text).utf8).sha256
         return cache.appendingPathComponent("\(prefix)-\(digest).wav")
     }
@@ -349,7 +430,7 @@ actor VoiceEngine {
             effective.reference?.name = ""
         }
         if !settings.model.isPreset { effective.speaker = "" }
-        if settings.model != .custom { effective.instruction = "" }
+        if !settings.model.usesSectionDirection { effective.instruction = "" }
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

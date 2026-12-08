@@ -14,13 +14,7 @@ struct PreparationReview: View {
     private var selected: PreparationSection? { sections.first { $0.id == selectedID } ?? sections.first }
     private var hasOpenSections: Bool {
         let recipe = draft.listening.recipe
-        return sections.contains { record(for: $0)?.suggestion(matching: recipe) == nil }
-    }
-
-    private var canPrepareBook: Bool {
-        draft.listening.options.isEnabled && draft.book.chapters.contains {
-            $0.included && $0.text.contains { !$0.isWhitespace }
-        }
+        return sections.contains { record(for: $0)?.suggestion(matching: recipe, for: $0) == nil }
     }
 
     var body: some View {
@@ -49,7 +43,7 @@ struct PreparationReview: View {
         .onAppear {
             guard sections.isEmpty else { return }
             sections = draft.preparationSections(in: chapter)
-            selectedID = sections.first?.id
+            selectedID = sections.first { !draft.listening.unassignedReviews(for: $0).isEmpty }?.id ?? sections.first?.id
         }
         .onChange(of: selectedID) { _, _ in model.stopPlayback() }
         .onDisappear { model.stopPlayback() }
@@ -102,8 +96,12 @@ struct PreparationReview: View {
                 Text("Qwen3‑4B Instruct · MLX · ca. 2,3 GB beim ersten Laden")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else {
-                Text("\(draft.listening.provider.label) erhält die zu bearbeitenden Abschnitte samt Kapiteltiteln.")
+                if chapter.figures?.isEmpty == false && draft.listening.options.reviseText {
+                    Text("MLX verwendet Bildunterschriften. Für eine Erklärung des Bildinhalts wähle OpenAI oder Anthropic.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            } else if let details = draft.listening.cloudDisclosure {
+                Text(details)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -112,7 +110,7 @@ struct PreparationReview: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else if draft.listening.options.directions != .off && !draft.voice.model.usesSectionDirection {
-                Text("Das Profil „Sprecherstimme“ verwendet die Regiehinweise beim Vorlesen.")
+                Text("Regiehinweise werden mit „Sprecherstimme“ oder „Sprecherstimme (BF16)“ verwendet.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -123,6 +121,11 @@ struct PreparationReview: View {
 
     private func sectionRow(_ section: PreparationSection) -> some View {
         VStack(alignment: .leading, spacing: 5) {
+            if let figure = section.figure {
+                Label(figure.label, systemImage: "photo").font(.caption.weight(.semibold))
+            } else if let reading = section.headingReading {
+                Text(reading.isEmpty ? "Wiederholte Überschrift" : "Teilweise wiederholte Überschrift").font(.caption.weight(.semibold))
+            }
             Text(section.text)
                 .lineLimit(2)
             Text("Abschnitt \(section.index + 1) · \(status(for: section))")
@@ -138,11 +141,55 @@ struct PreparationReview: View {
         let options = draft.listening.options
         let suggestion = review?.suggestion?.forReading(options, section: section)
         let accepted = review?.accepted?.forReading(options, section: section)
-        let changes = ChangeComparison(original: section.text, proposal: suggestion?.text)
+        let isCurrent = review?.suggestion(matching: draft.listening.recipe, for: section) != nil
+        let keepsOriginal = review?.keepsOriginal(for: section, recipe: draft.listening.recipe) == true
+        let changes = ChangeComparison(original: section.originalText, proposal: suggestion?.text)
+        let unassigned = draft.listening.unassignedReviews(for: section)
 
         return VStack(alignment: .leading, spacing: 0) {
+            if let figure = section.figure {
+                if let jpeg = figure.jpeg, let image = NSImage(data: jpeg) {
+                    Image(nsImage: image).resizable().scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 150)
+                        .padding(6)
+                        .accessibilityLabel(figure.caption.isEmpty ? figure.label : figure.caption)
+                } else {
+                    Text("Für diese Abbildung steht nur die Textinformation zur Verfügung.")
+                        .font(.callout).foregroundStyle(.secondary).padding(8)
+                }
+                Divider()
+            }
+            if !unassigned.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Frühere Zuordnung prüfen", systemImage: "exclamationmark.triangle")
+                        .font(.headline)
+                    Text("Dieser Wortlaut gehörte zu einer früheren Hörfassung. Wähle, ob sie zu dieser Stelle gehört.")
+                        .font(.callout)
+                    Menu("Frühere Fassung zuordnen …") {
+                        ForEach(unassigned) { item in
+                            let edit = item.review.accepted ?? item.review.suggestion
+                            Section("Früherer Abschnitt \(item.previousIndex + 1)") {
+                                if let edit {
+                                    Text(edit.text.isEmpty ? "Abschnitt auslassen" : edit.text)
+                                    if !edit.direction.isEmpty { Text(edit.direction) }
+                                }
+                                Button(review?.accepted == nil ? "Diesem Abschnitt zuordnen" : "Übernommene Fassung ersetzen") {
+                                    draft.listening.assign(item, to: section)
+                                }
+                                Button("Frühere Zuordnung verwerfen") { draft.listening.discard(item) }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+                .disabled(model.isBusy)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                Divider()
+            }
             HStack(alignment: .top, spacing: 0) {
-                passage(title: "Original", content: changes.original, source: .original(section.id)) {
+                passage(title: "Original", content: changes.original, source: .original(section.id),
+                        placeholder: section.figure == nil ? nil : "Ohne Bildunterschrift") {
                     model.preview(section, proposal: false)
                 }
                 Divider()
@@ -173,6 +220,11 @@ struct PreparationReview: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
+                    if !isCurrent {
+                        Text("Dieser Vorschlag stammt aus einer früheren Aufbereitung. Mit „Neu vorschlagen“ gelten die aktuellen Einstellungen.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 15)
@@ -186,12 +238,13 @@ struct PreparationReview: View {
                 }
                 .disabled(!options.isEnabled)
                 Spacer()
-                if review?.accepted != nil {
-                    Button("Original verwenden") { model.useOriginal(section) }
-                }
+                Button("Original verwenden") { model.useOriginal(section) }
+                    .disabled(keepsOriginal)
+                    .accessibilityIdentifier("keepOriginal")
                 Button("Vorschlag übernehmen") { model.acceptPreparation(section) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(suggestion?.changes(section) != true || accepted == suggestion)
+                    .disabled(!isCurrent || suggestion?.changes(section) != true || accepted == suggestion)
+                    .accessibilityIdentifier("acceptPreparation")
             }
             .disabled(model.isBusy)
             .padding(12)
@@ -247,7 +300,7 @@ struct PreparationReview: View {
                     Button("Automatisch aufbereiten und übernehmen") { model.prepareBook(automatically: true) }
                 }
                 .fixedSize()
-                .disabled(!canPrepareBook)
+                .disabled(!model.canPrepareBook)
                 .help("Alle Kapitel bearbeiten, die im Hörbuch enthalten sind")
                 if let notice = model.notice {
                     Text(notice).lineLimit(2).font(.callout).foregroundStyle(.secondary).help(notice)
@@ -265,10 +318,13 @@ struct PreparationReview: View {
     }
 
     private func status(for section: PreparationSection) -> String {
+        if !draft.listening.unassignedReviews(for: section).isEmpty { return "Zuordnung prüfen" }
         let review = record(for: section)
+        if review?.keepsOriginal(for: section, recipe: draft.listening.recipe) == true { return "Original gewählt" }
         let options = draft.listening.options
         if review?.accepted?.forReading(options, section: section).changes(section) == true { return "Übernommen" }
         guard let edit = review?.suggestion?.forReading(options, section: section) else { return "Offen" }
+        if review?.suggestion(matching: draft.listening.recipe, for: section) == nil { return "Früherer Vorschlag" }
         return edit.changes(section) ? "Vorschlag" : "Unverändert"
     }
 }

@@ -17,7 +17,7 @@ struct WorkspaceView: View {
         }
         .dropDestination(for: URL.self) { files, _ in
             guard !model.isBusy, let url = files.first(where: {
-                $0.isFileURL && ["epub", "pdf"].contains($0.pathExtension.lowercased())
+                $0.isFileURL && Book.Format(pathExtension: $0.pathExtension) != nil
             }) else { return false }
             model.importBook(url)
             return true
@@ -61,7 +61,7 @@ struct WorkspaceView: View {
                 Label("Buch öffnen", systemImage: "folder")
             }
             .disabled(model.isBusy)
-            .help("EPUB oder PDF öffnen (⌘O)")
+            .help("EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)")
 
             Button { model.showsBooksLibrary = true } label: {
                 Label("Aus Apple Bücher", systemImage: "books.vertical")
@@ -81,32 +81,39 @@ struct WorkspaceView: View {
             .help("Zuletzt bearbeitete Bücher")
         }
 
-        if model.draft != nil {
+        if let draft = model.draft {
             ToolbarItem(placement: .primaryAction) {
                 Button { model.preview() } label: {
-                    Label(model.isPlaying ? "Hörprobe stoppen" : "Hörprobe",
+                    Label(model.previewTitle,
                           systemImage: model.isPlaying ? "stop.fill" : "play.fill")
                 }
                 .disabled(!model.canPreview && !model.isPlaying)
-                .help(model.isPlaying ? "Hörprobe stoppen (⌘R)" : "Anfang des Kapitels anhören (⌘R)")
+                .help("\(model.previewTitle) (⌘R)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button { model.chooseExport() } label: {
                         Label("Als M4B-Datei sichern …", systemImage: "square.and.arrow.down")
                     }
+                    if draft.listening.mode == .original {
+                        Button("Aufbereiten und einsprechen …") { model.chooseExport(preparing: true) }
+                            .disabled(!model.canPrepareAndExport)
+                    }
                     Button { model.exportToBooks() } label: {
                         Label("Zu Apple Bücher exportieren", systemImage: "books.vertical")
                     }
                     .disabled(!model.hasBooksApp)
                 } label: {
-                    Label("Exportieren", systemImage: "square.and.arrow.up")
+                    Label(draft.listening.mode == .adapted && draft.listening.options.isEnabled ? "Hörfassung exportieren" : "Exportieren",
+                          systemImage: "square.and.arrow.up")
                 } primaryAction: {
                     model.chooseExport()
                 }
                 .labelStyle(.titleAndIcon)
                 .disabled(!model.canExport)
-                .help("Hörbuch als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)")
+                .help(draft.listening.mode == .adapted && draft.listening.options.isEnabled
+                      ? "Mit \(draft.listening.provider.label) aufbereiten und als M4B sichern (⇧⌘E)"
+                      : "Hörbuch als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { model.showInspector.toggle() } label: {
@@ -139,7 +146,7 @@ struct WorkspaceView: View {
                 VStack(spacing: 6) {
                     Text("Hörbuch erstellen")
                         .font(.system(size: 38, weight: .semibold, design: .serif))
-                    Text("EPUB oder PDF hier ablegen")
+                    Text("EPUB, PDF, Markdown oder DOCX hier ablegen")
                         .font(.title3)
                         .foregroundStyle(.secondary)
                 }
@@ -276,6 +283,21 @@ private struct BookWorkspace: View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 sourceCard
+                VStack(alignment: .leading, spacing: 5) {
+                    preparationMenu
+                        .disabled(model.isBusy)
+                        .accessibilityIdentifier("prepareAndExport")
+                        .help("Ziel für die M4B-Datei wählen. Buchstimme bereitet die enthaltenen Kapitel auf und spricht sie ein.")
+                    Text(draft.listening.settingsSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(draft.listening.cloudDisclosure ?? (draft.listening.options.isEnabled
+                              ? "Die Aufbereitung läuft auf diesem Mac." : "Die automatische Aufbereitung ist ausgeschaltet."))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 13)
+                .padding(.bottom, 12)
                 chapterList
                 Divider()
                 HStack {
@@ -349,6 +371,31 @@ private struct BookWorkspace: View {
         .help(draft.book.sourceName)
     }
 
+    @ViewBuilder
+    private var preparationMenu: some View {
+        if model.canPrepareAndExport {
+            Menu("Aufbereiten und einsprechen …") {
+                preparationActions
+            } primaryAction: {
+                model.chooseExport(preparing: true)
+            }
+        } else {
+            // Preparing text and changing its options are still available when a voice
+            // requires a reference recording or when the book title is empty.
+            Menu("Aufbereiten und einsprechen …") { preparationActions }
+        }
+    }
+
+    @ViewBuilder
+    private var preparationActions: some View {
+        Button("Aufbereiten und einsprechen …") { model.chooseExport(preparing: true) }
+            .disabled(!model.canPrepareAndExport)
+        Button("Nur Buch aufbereiten") { model.prepareBook(automatically: true) }
+            .disabled(!model.canPrepareBook)
+        Divider()
+        PreparationControls(listening: $draft.listening)
+    }
+
     /// Imported titles often carry their own numbering, so the list only adds numbers when they are missing.
     private var showsNumbers: Bool {
         let numbered = draft.book.chapters.filter { $0.title.trimmed.first?.isNumber == true }.count
@@ -369,7 +416,7 @@ private struct BookWorkspace: View {
         .focused($focus, equals: .chapters)
         .onDeleteCommand { model.requestRemoveChapter() }
         .onKeyPress(.space) {
-            model.preview()
+            model.preview(chapterOnly: true)
             return .handled
         }
         .onKeyPress(.return) {
@@ -425,6 +472,10 @@ private struct BookWorkspace: View {
                     .foregroundStyle(model.selectedID == chapter.id ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
                     .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, options: .repeating)
                     .accessibilityLabel("Wird gesprochen")
+            } else if rendering.preparing == chapter.id {
+                Image(systemName: "text.badge.checkmark")
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel("Wird aufbereitet")
             } else {
                 Image(systemName: "circle.dotted")
                     .foregroundStyle(.tertiary)
@@ -464,7 +515,10 @@ private struct BookWorkspace: View {
                 .padding(.top, 24)
                 .padding(.bottom, 18)
                 Divider().padding(.horizontal, 28)
-                TextEditor(text: selected.text)
+                TextEditor(text: selected.text, selection: Binding(
+                    get: { model.selectedID == chapter.id ? model.editorSelection : nil },
+                    set: { if model.selectedID == chapter.id { model.editorSelection = $0 } }
+                ))
                     .font(.system(size: 17, design: .serif))
                     .lineSpacing(5)
                     .scrollContentBackground(.hidden)
@@ -491,11 +545,11 @@ private struct BookWorkspace: View {
                         .help("Vorschläge der Hörfassung prüfen (⌥⌘R)")
                     }
                     Button { model.preview() } label: {
-                        Label(model.isPlaying ? "Hörprobe stoppen" : "Hörprobe",
+                        Label(model.previewTitle,
                               systemImage: model.isPlaying ? "stop.fill" : "play.fill")
                     }
                     .disabled(!model.canPreview && !model.isPlaying)
-                    .help("Anfang des Kapitels anhören (⌘R, in der Kapitelliste auch Leertaste)")
+                    .help("Markierten Text oder Kapitelanfang anhören (⌘R)")
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 10)

@@ -8,13 +8,18 @@ enum BookImport {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
 
-        switch url.pathExtension.lowercased() {
-        case "epub":
+        guard let format = Book.Format(pathExtension: url.pathExtension) else {
+            throw StudioError.message("Wähle eine EPUB-, PDF-, Markdown- oder DOCX-Datei.")
+        }
+        switch format {
+        case .epub:
             return try EPUBImport.read(url, progress: progress)
-        case "pdf":
+        case .pdf:
             return try PDFImport.read(url, progress: progress)
-        default:
-            throw StudioError.message("Wähle eine EPUB- oder PDF-Datei.")
+        case .markdown:
+            return try MarkdownImport.read(url, progress: progress)
+        case .docx:
+            return try DOCXImport.read(url, progress: progress)
         }
     }
 }

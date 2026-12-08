@@ -2,6 +2,24 @@ import AppKit
 import SwiftUI
 
 @main
+private struct BuchstimmeMain {
+    @MainActor
+    static func main() async {
+        guard CommandLine.arguments.dropFirst().first == "--mcp" else {
+            BuchstimmeApp.main()
+            return
+        }
+
+        AppPreferences.register()
+        do {
+            try await MCPServer.run()
+        } catch {
+            try? FileHandle.standardError.write(contentsOf: Data("Buchstimme MCP: \(error.localizedDescription)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+}
+
 struct BuchstimmeApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: BuchstimmeAppDelegate
     @State private var model = EditorModel()
@@ -19,9 +37,6 @@ struct BuchstimmeApp: App {
                     model.restore()
                 }
                 .onOpenURL { model.importBook($0) }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    model.saveNow()
-                }
         }
         .defaultSize(width: 1_220, height: 780)
         .windowResizability(.contentMinSize)
@@ -117,9 +132,13 @@ private struct StudioCommands: Commands {
         }
 
         CommandMenu("Hörbuch") {
-            Button(model.isPlaying ? "Hörprobe stoppen" : "Hörprobe") { model.preview() }
+            Button(model.previewTitle) { model.preview() }
                 .keyboardShortcut("r")
                 .disabled(!model.canPreview && !model.isPlaying)
+            Button("Aufbereiten und einsprechen …") { model.chooseExport(preparing: true) }
+                .disabled(!model.canPrepareAndExport)
+            Button("Nur Buch aufbereiten") { model.prepareBook(automatically: true) }
+                .disabled(!model.canPrepareBook)
             Button("Hörfassung prüfen …") { model.reviewPreparation() }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(!model.canReviewPreparation)
@@ -143,15 +162,23 @@ final class BuchstimmeAppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, let activity = model.activity, !activity.cancelling else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = "Buchstimme beenden?"
-        alert.informativeText = "„\(activity.title.replacingOccurrences(of: " …", with: ""))“ läuft noch. Bereits gesprochene Abschnitte bleiben gespeichert und werden beim nächsten Export weiterverwendet."
-        alert.addButton(withTitle: "Weiterarbeiten")
-        alert.addButton(withTitle: "Beenden")
-        alert.buttons.last?.hasDestructiveAction = true
-        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        model.cancel()
-        return .terminateNow
+        guard let model else { return .terminateNow }
+        guard let activity = model.activity else {
+            return model.saveNow() ? .terminateNow : .terminateCancel
+        }
+        if !activity.cancelling {
+            let alert = NSAlert()
+            alert.messageText = "Buchstimme beenden?"
+            alert.informativeText = "„\(activity.title.replacingOccurrences(of: " …", with: ""))“ läuft noch. Bereits gesprochene Abschnitte bleiben gespeichert und werden beim nächsten Export weiterverwendet."
+            alert.addButton(withTitle: "Weiterarbeiten")
+            alert.addButton(withTitle: "Beenden")
+            alert.buttons.last?.hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
+        Task {
+            let saved = await model.finishOperationForTermination()
+            sender.reply(toApplicationShouldTerminate: saved)
+        }
+        return .terminateLater
     }
 }
