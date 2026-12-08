@@ -16,6 +16,8 @@ enum InspectorTab: String, CaseIterable, Identifiable {
     case book = "Buch"
     case export = "Export"
     var id: Self { self }
+
+    func label(in language: AppLanguage) -> String { language.text(rawValue) }
 }
 
 /// Chapter states while an audiobook is being spoken.
@@ -23,7 +25,7 @@ struct RenderState {
     var current: UUID?
     var finished: Set<UUID> = []
     var preparing: UUID?
-    var preparationDetail: String?
+    var preparationDetail: ((AppLanguage) -> String)?
     var spokenFraction: Double?
 }
 
@@ -63,7 +65,8 @@ final class EditorModel {
     var exportResult: ExportResult?
     var chapterToRemove: UUID?
     var inspectorTab = InspectorTab.voice
-    var notice: String?
+    private var noticeText: ((AppLanguage) -> String)?
+    var notice: String? { notice(in: .current) }
     var errorMessage: String? {
         didSet { if errorMessage == nil { errorNeedsPreparationSettings = false } }
     }
@@ -122,10 +125,16 @@ final class EditorModel {
         return words.isEmpty ? nil : words
     }
 
-    var previewTitle: String {
-        if isPlaying { return "Hörprobe stoppen" }
-        return selectedPreviewText == nil ? "Hörprobe" : "Markierung probehören"
+    var previewTitle: String { previewTitle(in: .current) }
+
+    func previewTitle(in language: AppLanguage) -> String {
+        if isPlaying { return language.text("Hörprobe stoppen") }
+        return language.text(selectedPreviewText == nil ? "Hörprobe" : "Markierung probehören")
     }
+
+    func notice(in language: AppLanguage) -> String? { noticeText?(language) }
+
+    func showNotice(_ key: String) { noticeText = { $0.text(key) } }
 
     var canExport: Bool {
         guard let draft else { return false }
@@ -146,14 +155,18 @@ final class EditorModel {
     var canPrepareAndExport: Bool { canExport && draft?.listening.options.isEnabled == true }
 
     /// Explains why preparing and exporting is unavailable, so a disabled action never stays unexplained.
-    var prepareAndExportBlocker: String? {
+    var prepareAndExportBlocker: String? { prepareAndExportBlocker(in: .current) }
+
+    func prepareAndExportBlocker(in language: AppLanguage) -> String? {
         guard let draft, !isBusy else { return nil }
-        if let message = draft.voice.validationMessage { return message }
-        if draft.book.metadata.title.trimmed.isEmpty { return "Gib dem Buch im Inspektor einen Titel." }
+        if let message = draft.voice.validationMessage(in: language) { return message }
+        if draft.book.metadata.title.trimmed.isEmpty { return language.text("Gib dem Buch im Inspektor einen Titel.") }
         if !draft.book.chapters.contains(where: { $0.included && $0.text.contains { !$0.isWhitespace } }) {
-            return "Kein enthaltenes Kapitel enthält Text."
+            return language.text("Kein enthaltenes Kapitel enthält Text.")
         }
-        if !draft.listening.options.isEnabled { return "Aktiviere „Sprechtext bearbeiten“ oder Regiehinweise." }
+        if !draft.listening.options.isEnabled {
+            return language.text("Aktiviere „%@“ oder %@.", language.text("Sprechtext bearbeiten"), language.text("Regiehinweise"))
+        }
         return nil
     }
 
@@ -199,14 +212,14 @@ final class EditorModel {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Book.Format.allCases.map(\.contentType)
         panel.allowsMultipleSelection = false
-        panel.prompt = "Öffnen"
-        panel.message = "Wähle ein EPUB, PDF, Markdown- oder Word-Dokument (.docx)."
+        panel.prompt = L10n.text("Öffnen")
+        panel.message = L10n.text("Wähle ein EPUB, PDF, Markdown- oder Word-Dokument (.docx).")
         if panel.runModal() == .OK, let url = panel.url { importBook(url) }
     }
 
     func importBook(_ url: URL, accessThrough folder: URL? = nil) {
         guard operation == nil else {
-            errorMessage = "Unterbrich den laufenden Vorgang, bevor du ein weiteres Buch öffnest."
+            errorMessage = L10n.text("Unterbrich den laufenden Vorgang, bevor du ein weiteres Buch öffnest.")
             return
         }
         restore()
@@ -216,7 +229,7 @@ final class EditorModel {
         let progress: @Sendable (Double) -> Void = { [weak self] fraction in
             Task { @MainActor [weak self] in
                 guard let self, self.accepts(id) else { return }
-                self.show(StudioActivity(title: "Buch lesen …", detail: url.lastPathComponent, fraction: fraction, kind: .importing),
+                self.show(StudioActivity(titleKey: "Buch lesen …", detail: { _ in url.lastPathComponent }, fraction: fraction, kind: .importing),
                           work: (fraction, 1))
             }
         }
@@ -259,10 +272,10 @@ final class EditorModel {
             preparationChapter = nil
             draft = decoded
             selectedID = decoded.book.chapters.first?.id
-            notice = nil
+            noticeText = nil
             saveNow()
         } catch {
-            errorMessage = "„\(recent.title)“ konnte nicht geöffnet werden. \(error.localizedDescription)"
+            errorMessage = L10n.text("„%@“ konnte nicht geöffnet werden. %@", recent.title, error.localizedDescription)
         }
     }
 
@@ -272,7 +285,7 @@ final class EditorModel {
         preparationChapter = nil
         draft = nil
         selectedID = nil
-        notice = nil
+        noticeText = nil
     }
 
     func chapter(_ id: UUID) -> Chapter? { draft?.book.chapters.first { $0.id == id } }
@@ -285,7 +298,7 @@ final class EditorModel {
             recents.removeAll { $0.id == id }
             defaults.set(try JSONEncoder().encode(recents), forKey: "recentProjects")
         } catch {
-            errorMessage = "Das Projekt konnte nicht gelöscht werden. \(error.localizedDescription)"
+            errorMessage = L10n.text("Das Projekt konnte nicht gelöscht werden. %@", error.localizedDescription)
         }
     }
 
@@ -329,19 +342,19 @@ final class EditorModel {
     func saveVoiceAsDefault() {
         guard let draft else { return }
         lastSettings.saveVoiceAndPauses(from: draft)
-        notice = "Stimme und Pausen gelten jetzt für neu geöffnete Bücher."
+        showNotice("Stimme und Pausen gelten jetzt für neu geöffnete Bücher.")
     }
 
     func changeChapter(_ chapter: Chapter) {
         guard !isBusy, let index = draft?.book.chapters.firstIndex(where: { $0.id == chapter.id }) else { return }
         if draft?.replaceChapter(at: index, with: chapter) == true {
-            notice = "Prüfe in der Hörfassung von „\(chapter.title)“ die Zuordnung früherer Abschnitte."
+            noticeText = { $0.text("Prüfe in der Hörfassung von „%@“ die Zuordnung früherer Abschnitte.", chapter.title) }
         }
     }
 
     func addChapter() {
         guard !isBusy, draft != nil else { return }
-        let chapter = Chapter(title: "Neues Kapitel", text: "")
+        let chapter = Chapter(title: L10n.text("Neues Kapitel"), text: "")
         draft?.book.chapters.append(chapter)
         selectedID = chapter.id
     }
@@ -355,12 +368,12 @@ final class EditorModel {
     func chooseCover() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
-        panel.prompt = "Übernehmen"
+        panel.prompt = L10n.text("Übernehmen")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard let cover = CoverImage.jpeg(from: data) else {
-                throw StudioError.message("Diese Datei konnte nicht als Cover gelesen werden.")
+                throw StudioError.localized("Diese Datei konnte nicht als Cover gelesen werden.")
             }
             draft?.book.cover = cover
         } catch {
@@ -373,7 +386,7 @@ final class EditorModel {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.prompt = "Modell verwenden"
+        panel.prompt = L10n.text("Modell verwenden")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try VoiceEngine.validateCheckpoint(url, for: kind)
@@ -387,13 +400,13 @@ final class EditorModel {
         guard let id = draft?.id else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio]
-        panel.prompt = "Stimmprobe verwenden"
+        panel.prompt = L10n.text("Stimmprobe verwenden")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let audio = try AVAudioFile(forReading: url)
             let duration = Double(audio.length) / audio.processingFormat.sampleRate
             guard (2.5...30).contains(duration) else {
-                throw StudioError.message("Wähle eine Stimmprobe von ungefähr 3 bis 30 Sekunden.")
+                throw StudioError.localized("Wähle eine Stimmprobe von ungefähr 3 bis 30 Sekunden.")
             }
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             let filename = "Stimmprobe-\(data.sha256).\(url.pathExtension.lowercased())"
@@ -419,7 +432,7 @@ final class EditorModel {
     func reviewPreparation() {
         guard canReviewPreparation, let chapter = selectedChapter else { return }
         stopPlayback()
-        notice = nil
+        noticeText = nil
         preparationChapter = chapter
     }
 
@@ -442,7 +455,7 @@ final class EditorModel {
         } checkpoint: { [self] listening in
             guard self.draft?.id == draft.id else { throw CancellationError() }
             self.draft?.listening = listening
-            guard saveNow() else { throw StudioError.message(errorMessage ?? "Hörfassung konnte nicht gespeichert werden.") }
+            guard saveNow() else { throw StudioError.message(errorMessage ?? L10n.text("Hörfassung konnte nicht gespeichert werden.")) }
         }
     }
 
@@ -454,7 +467,7 @@ final class EditorModel {
         let id = begin("Textaufbereitung vorbereiten …", kind: .preparing)
         operation = Task { [weak self] in
             guard let self else { return }
-            let activityToken = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Textaufbereitung")
+            let activityToken = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: L10n.text("Textaufbereitung"))
             defer {
                 ProcessInfo.processInfo.endActivity(activityToken)
                 self.end(id)
@@ -470,10 +483,18 @@ final class EditorModel {
                     self.showPreparation(step, title: title)
                 }
                 if run.generated == 0 && run.accepted == 0 && run.rejected == 0 {
-                    self.notice = "Die Aufbereitung ist auf dem aktuellen Stand."
+                    self.showNotice("Die Aufbereitung ist auf dem aktuellen Stand.")
                 } else {
-                    let summary = automatically ? "\(run.accepted) Abschnitte übernommen." : "\(run.generated) Vorschläge erstellt."
-                    self.notice = run.rejected == 0 ? summary : "\(summary) \(run.rejected) Abschnitte ohne gültigen Vorschlag."
+                    let (accepted, generated, rejected) = (run.accepted, run.generated, run.rejected)
+                    self.noticeText = { language in
+                        let summary = automatically
+                            ? language.text(accepted == 1 ? "%lld Abschnitt übernommen." : "%lld Abschnitte übernommen.", accepted)
+                            : language.text(generated == 1 ? "%lld Vorschlag erstellt." : "%lld Vorschläge erstellt.", generated)
+                        guard rejected > 0 else { return summary }
+                        let missing = language.text(rejected == 1 ? "%lld Abschnitt ohne gültigen Vorschlag."
+                                                   : "%lld Abschnitte ohne gültigen Vorschlag.", rejected)
+                        return summary + " " + missing
+                    }
                 }
             } catch {
                 self.report(error, cancellation: "Aufbereitung unterbrochen. Erneut starten, um fortzufahren.")
@@ -491,12 +512,14 @@ final class EditorModel {
     }
 
     private func showPreparation(_ step: BookPreparationRun.Progress, title: String) {
-        let detail = "Abschnitt \(step.index + 1) von \(step.count) · \(step.section.chapterTitle)"
+        let detail: (AppLanguage) -> String = {
+            $0.text("Abschnitt %lld von %lld · %@", step.index + 1, step.count, step.section.chapterTitle)
+        }
         if let loading = step.loading {
-            show(StudioActivity(title: loading, detail: detail, fraction: step.fraction, kind: .loading),
+            show(StudioActivity(titleKey: loading, detail: detail, fraction: step.fraction, kind: .loading),
                  work: step.fraction.map { ($0, 1) }, phase: loading)
         } else {
-            show(StudioActivity(title: title, detail: detail, fraction: Double(step.index) / Double(step.count), kind: .preparing),
+            show(StudioActivity(titleKey: title, detail: detail, fraction: Double(step.index) / Double(step.count), kind: .preparing),
                  work: (Double(step.index), Double(step.count)), phase: "aufbereitung")
         }
     }
@@ -570,8 +593,8 @@ final class EditorModel {
         panel.allowedContentTypes = [UTType(filenameExtension: "m4b", conformingTo: .audio) ?? .audio]
         panel.isExtensionHidden = false
         panel.canCreateDirectories = true
-        panel.prompt = preparing ? "Aufbereiten und einsprechen" : "Exportieren"
-        panel.title = preparing ? "Hörfassung als M4B sichern" : "Hörbuch exportieren"
+        panel.prompt = L10n.text(preparing ? "Aufbereiten und einsprechen" : "Exportieren")
+        panel.title = L10n.text(preparing ? "Hörfassung als M4B sichern" : "Hörbuch exportieren")
         let folder = draft.lastExport?.deletingLastPathComponent() ?? AppPreferences.exportFolder
         if FileManager.default.fileExists(atPath: folder.path) { panel.directoryURL = folder }
         panel.nameFieldStringValue = Self.filename(for: draft) + ".m4b"
@@ -583,14 +606,14 @@ final class EditorModel {
     func exportToBooks() {
         guard canExport, let draft, preparationKeyIsReady(for: draft, preparing: false) else { return }
         guard hasBooksApp else {
-            errorMessage = "Apple Bücher konnte auf diesem Mac nicht gefunden werden."
+            errorMessage = L10n.text("Apple Bücher konnte auf diesem Mac nicht gefunden werden.")
             return
         }
         let folder = AppPreferences.exportFolder
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            errorMessage = "Der Exportordner „\(folder.lastPathComponent)“ konnte nicht angelegt werden. \(error.localizedDescription)"
+            errorMessage = L10n.text("Der Exportordner „%@“ konnte nicht angelegt werden. %@", folder.lastPathComponent, error.localizedDescription)
             return
         }
         export(to: folder.appendingPathComponent(Self.filename(for: draft) + ".m4b"),
@@ -620,7 +643,7 @@ final class EditorModel {
         Task {
             do {
                 try await handOffToBooks(url)
-                notice = "„\(url.deletingPathExtension().lastPathComponent)“ an Apple Bücher übergeben."
+                noticeText = { $0.text("„%@“ an Apple Bücher übergeben.", url.deletingPathExtension().lastPathComponent) }
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -629,17 +652,17 @@ final class EditorModel {
 
     func handOffToBooks(_ url: URL, activate: Bool = true) async throws {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            throw StudioError.message("Die exportierte Datei befindet sich nicht mehr an diesem Ort.")
+            throw StudioError.localized("Die exportierte Datei befindet sich nicht mehr an diesem Ort.")
         }
         guard let books = Self.booksApp else {
-            throw StudioError.message("Apple Bücher konnte auf diesem Mac nicht gefunden werden.")
+            throw StudioError.localized("Apple Bücher konnte auf diesem Mac nicht gefunden werden.")
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = activate
         do {
             _ = try await NSWorkspace.shared.open([url], withApplicationAt: books, configuration: configuration)
         } catch {
-            throw StudioError.message("Apple Bücher konnte das Hörbuch nicht übernehmen. \(error.localizedDescription)")
+            throw StudioError.message(L10n.text("Apple Bücher konnte das Hörbuch nicht übernehmen. %@", error.localizedDescription))
         }
     }
 
@@ -661,7 +684,7 @@ final class EditorModel {
             defaults.set(try JSONEncoder().encode(recents), forKey: "recentProjects")
             return true
         } catch {
-            errorMessage = "Das Projekt konnte nicht lokal gespeichert werden. \(error.localizedDescription)"
+            errorMessage = L10n.text("Das Projekt konnte nicht lokal gespeichert werden. %@", error.localizedDescription)
             return false
         }
     }
@@ -708,7 +731,7 @@ final class EditorModel {
                     }
                 }
                 self.exportResult = result
-                self.notice = result.addedToBooks ? "Hörbuch exportiert und an Apple Bücher übergeben." : "Hörbuch exportiert."
+                self.showNotice(result.addedToBooks ? "Hörbuch exportiert und an Apple Bücher übergeben." : "Hörbuch exportiert.")
                 self.announce(result)
             } catch {
                 self.report(error, cancellation: "Export unterbrochen. Fertige Hörfassungen und Sprachabschnitte sind für den nächsten Export gespeichert.")
@@ -754,13 +777,16 @@ final class EditorModel {
         }
         try await run.process(sections, purpose: .export) { step in
             guard self.accepts(id) else { return }
-            let detail = "\(run.recipe.provider.label) · \(chapter.title) · Abschnitt \(step.index + 1) von \(step.count)"
+            let provider = run.recipe.provider
+            let detail: (AppLanguage) -> String = { language in
+                language.text("%@ · %@ · Abschnitt %lld von %lld", provider.label(in: language), chapter.title, step.index + 1, step.count)
+            }
             self.rendering?.preparing = chapter.id
             self.rendering?.preparationDetail = detail
             if self.rendering?.current != nil {
                 self.activity?.concurrentPreparation = detail
             } else {
-                self.show(StudioActivity(title: "Kapitel wird aufbereitet …", detail: detail,
+                self.show(StudioActivity(titleKey: "Kapitel wird aufbereitet …", detail: detail,
                                          fraction: self.rendering?.spokenFraction, kind: .preparing))
             }
         }
@@ -774,11 +800,15 @@ final class EditorModel {
             guard let self, self.accepts(id) else { return }
             switch progress {
             case .preparing(let title, let fraction):
-                let kind: StudioActivity.Kind = title.hasSuffix("laden …") ? .loading : .general
-                self.show(StudioActivity(title: title, fraction: fraction, kind: kind), work: fraction.map { ($0, 1) }, phase: title)
+                self.show(StudioActivity(titleKey: title, fraction: fraction), work: fraction.map { ($0, 1) }, phase: title)
+            case .loading(let model, let fraction):
+                self.show(StudioActivity(titleKey: "%@ laden …", loadingModel: model, fraction: fraction, kind: .loading),
+                          work: fraction.map { ($0, 1) }, phase: model.rawValue)
             case .speaking(let speech) where speech.chapterID == nil:
-                let detail = speech.total > 1 ? "Abschnitt \(speech.finished + 1) von \(speech.total)" : nil
-                self.show(StudioActivity(title: "Hörprobe sprechen …", detail: detail, kind: .speaking))
+                let detail: ((AppLanguage) -> String)? = speech.total > 1 ? {
+                    $0.text("Abschnitt %lld von %lld", speech.finished + 1, speech.total)
+                } : nil
+                self.show(StudioActivity(titleKey: "Hörprobe sprechen …", detail: detail, kind: .speaking))
             case .speaking(let speech):
                 self.rendering?.spokenFraction = speech.fractionCompleted
                 if var state = self.rendering, state.current != speech.chapterID {
@@ -790,21 +820,23 @@ final class EditorModel {
                     self.rendering?.finished.insert(current)
                     self.rendering?.current = nil
                 }
-                let section = speech.total == 0 ? "ohne Sprechtext"
-                    : "Abschnitt \(Formatting.number(min(speech.total, speech.finished + 1))) von \(Formatting.number(speech.total))"
-                let detail = "Kapitel \(speech.chapterNumber) von \(speech.chapterCount) · " + section
-                let activity = StudioActivity(title: "Sprache erzeugen …", detail: detail,
+                let detail: (AppLanguage) -> String = { language in
+                    let section = speech.total == 0 ? language.text("ohne Sprechtext")
+                        : language.text("Abschnitt %lld von %lld", min(speech.total, speech.finished + 1), speech.total)
+                    return language.text("Kapitel %lld von %lld · %@", speech.chapterNumber, speech.chapterCount, section)
+                }
+                let activity = StudioActivity(titleKey: "Sprache erzeugen …", detail: detail,
                                               fraction: speech.fractionCompleted,
                                               kind: .speaking, speed: speech.realtimeFactor)
                 self.show(activity, work: speech.pendingTotal > 0 ? (Double(speech.pendingDone), Double(speech.pendingTotal)) : nil,
                           phase: "sprache")
                 if speech.countsCurrentChapter && speech.finished == speech.total,
                    let next = self.rendering?.preparationDetail {
-                    self.show(StudioActivity(title: "Nächstes Kapitel wird aufbereitet …", detail: next,
+                    self.show(StudioActivity(titleKey: "Nächstes Kapitel wird aufbereitet …", detail: next,
                                              fraction: speech.fractionCompleted, kind: .preparing))
                 }
             case .exporting:
-                self.show(StudioActivity(title: "M4B-Datei schreiben …", kind: .writing))
+                self.show(StudioActivity(titleKey: "M4B-Datei schreiben …", kind: .writing))
             }
         }
     }
@@ -815,7 +847,7 @@ final class EditorModel {
         if activity?.cancelling == true {
             next.cancelling = true
         } else if let work {
-            next.finish = estimator.finish(phase: phase ?? next.title, done: work.done, total: work.total)
+            next.finish = estimator.finish(phase: phase ?? next.titleKey, done: work.done, total: work.total)
         }
         activity = next
     }
@@ -830,9 +862,9 @@ final class EditorModel {
         NSApp.requestUserAttention(.informationalRequest)
         guard defaults.bool(forKey: AppPreferences.Key.notifyWhenDone) else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Hörbuch fertig"
-        content.body = "„\(result.title)“ · \(Formatting.duration(result.duration))"
-            + (result.addedToBooks ? " · an Apple Bücher übergeben" : "")
+        content.title = L10n.text("Hörbuch fertig")
+        content.body = L10n.text(result.addedToBooks ? "„%@“ · %@ · an Apple Bücher übergeben" : "„%@“ · %@",
+                                result.title, Formatting.duration(result.duration))
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: result.id.uuidString, content: content, trigger: nil))
     }
@@ -844,8 +876,8 @@ final class EditorModel {
         operationID = id
         estimator.reset()
         activityStarted = .now
-        activity = StudioActivity(title: title, detail: detail, kind: kind)
-        notice = nil
+        activity = StudioActivity(titleKey: title, detail: detail.map { detail in { _ in detail } }, kind: kind)
+        noticeText = nil
         return id
     }
 
@@ -861,7 +893,7 @@ final class EditorModel {
 
     private func report(_ error: Error, cancellation: String) {
         if error is CancellationError || Task.isCancelled {
-            notice = cancellation
+            showNotice(cancellation)
         } else {
             errorMessage = error.localizedDescription
         }
@@ -869,7 +901,7 @@ final class EditorModel {
 
     private func play(_ clips: [URL], source: PreviewSource) throws {
         stopPlayback()
-        guard let first = clips.first else { throw StudioError.message("Die Hörprobe enthält keinen Sprechtext.") }
+        guard let first = clips.first else { throw StudioError.localized("Die Hörprobe enthält keinen Sprechtext.") }
         try playClip(first)
         playingPreview = source
         playbackTimer = Task { [weak self] in
@@ -895,7 +927,7 @@ final class EditorModel {
 
     private func playClip(_ url: URL) throws {
         let audio = try AVAudioPlayer(contentsOf: url)
-        guard audio.play() else { throw StudioError.message("Die Hörprobe konnte nicht abgespielt werden.") }
+        guard audio.play() else { throw StudioError.localized("Die Hörprobe konnte nicht abgespielt werden.") }
         player = audio
     }
 

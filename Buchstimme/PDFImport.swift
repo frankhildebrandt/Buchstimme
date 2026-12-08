@@ -136,7 +136,7 @@ enum PDFImport {
         }
         var chapters = split(pageText, at: markers)
         guard !chapters.isEmpty else {
-            throw StudioError.message("Die PDF-Datei enthält keinen lesbaren Text. Auch die Texterkennung hat keinen Text gefunden.")
+            throw StudioError.localized("Die PDF-Datei enthält keinen lesbaren Text. Auch die Texterkennung hat keinen Text gefunden.")
         }
         for index in chapters.indices {
             let paragraphs = chapters[index].text.components(separatedBy: "\n\n").map(\.trimmed)
@@ -304,10 +304,10 @@ enum PDFImport {
 
     private static func openDocument(_ url: URL) throws -> PDFDocument {
         guard let document = PDFDocument(url: url), document.pageCount > 0 else {
-            throw StudioError.message("Diese PDF-Datei konnte nicht geöffnet werden.")
+            throw StudioError.localized("Diese PDF-Datei konnte nicht geöffnet werden.")
         }
         guard !document.isLocked, document.allowsCopying else {
-            throw StudioError.message("Diese PDF-Datei ist gesperrt oder erlaubt keine Textextraktion.")
+            throw StudioError.localized("Diese PDF-Datei ist gesperrt oder erlaubt keine Textextraktion.")
         }
         return document
     }

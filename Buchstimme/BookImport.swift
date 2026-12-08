@@ -9,7 +9,7 @@ enum BookImport {
         defer { if access { url.stopAccessingSecurityScopedResource() } }
 
         guard let format = Book.Format(pathExtension: url.pathExtension) else {
-            throw StudioError.message("Wähle eine EPUB-, PDF-, Markdown- oder DOCX-Datei.")
+            throw StudioError.localized("Wähle eine EPUB-, PDF-, Markdown- oder DOCX-Datei.")
         }
         switch format {
         case .epub:

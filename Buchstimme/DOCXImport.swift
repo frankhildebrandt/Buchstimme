@@ -8,7 +8,7 @@ enum DOCXImport {
         let documentPath = package.target(in: packageRelationships, types: DOCXNamespace.officeDocument) ?? "word/document.xml"
         let document = try package.xml(documentPath)
         guard let root = document.rootElement(), root.docxWordName == "document", let body = root.docxWordChild("body") else {
-            throw StudioError.message("Die DOCX-Datei enthält kein lesbares Word-Dokument.")
+            throw StudioError.localized("Die DOCX-Datei enthält kein lesbares Word-Dokument.")
         }
         let pathParts = documentPath.split(separator: "/")
         let directory = pathParts.dropLast().map(String.init)
@@ -57,7 +57,7 @@ enum DOCXImport {
         }
         let chapters = chapters(from: blocks)
         guard !chapters.isEmpty else {
-            throw StudioError.message("In dieser DOCX-Datei wurde kein vorlesbarer Text gefunden.")
+            throw StudioError.localized("In dieser DOCX-Datei wurde kein vorlesbarer Text gefunden.")
         }
         let fallbackTitle = styledTitle ?? url.deletingPathExtension().lastPathComponent
         progress(1)
@@ -242,13 +242,13 @@ enum DOCXImport {
 }
 
 private struct DOCXPackage {
-    private static let invalidPart = StudioError.message("Ein benötigter DOCX-Bestandteil fehlt, ist beschädigt oder ist zu groß.")
+    private static let invalidPart = StudioError.localized("Ein benötigter DOCX-Bestandteil fehlt, ist beschädigt oder ist zu groß.")
     private let archive: Archive
 
     init(_ url: URL) throws {
         try Task.checkCancellation()
         guard let archive = try? Archive(url: url, accessMode: .read, pathEncoding: nil) else {
-            throw StudioError.message("Die Datei ist kein lesbares DOCX-Archiv.")
+            throw StudioError.localized("Die Datei ist kein lesbares DOCX-Archiv.")
         }
         self.archive = archive
     }

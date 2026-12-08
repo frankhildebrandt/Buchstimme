@@ -40,6 +40,7 @@ struct RenderSummary: Sendable {
 }
 
 enum NarrationProgress: Sendable {
+    case loading(VoiceModel, Double?)
     case preparing(String, Double?)
     case speaking(SpeechProgress)
     case exporting
@@ -144,7 +145,7 @@ actor VoiceEngine {
 
     private func preview(_ draft: Draft, excerpts: [SpeechExcerpt], workspace: URL, update: @escaping Update) async throws -> [URL] {
         guard !excerpts.isEmpty, excerpts.allSatisfy({ !$0.text.trimmed.isEmpty }) else {
-            throw StudioError.message("Dieser Abschnitt enthält keinen Text für die Hörprobe.")
+            throw StudioError.message(L10n.text("Dieser Abschnitt enthält keinen Text für die Hörprobe."))
         }
         let cache = try cacheDirectory(in: workspace)
         let key = try digest(for: draft.voice)
@@ -187,7 +188,7 @@ actor VoiceEngine {
     func render(_ draft: Draft, workspace: URL, to destination: URL, bitrate: Int = 48_000,
                 existingFile: AudiobookExport.ExistingFilePolicy = .replace, prepareChapter: PrepareChapter? = nil,
                 update: @escaping Update) async throws -> RenderSummary {
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Hörbuch erzeugen")
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: L10n.text("Hörbuch erzeugen"))
         defer { ProcessInfo.processInfo.endActivity(activity) }
         let cache = try cacheDirectory(in: workspace)
         let key = try digest(for: draft.voice)
@@ -229,7 +230,7 @@ actor VoiceEngine {
             }
         }
         try Task.checkCancellation()
-        guard !rendered.isEmpty else { throw StudioError.message("Wähle mindestens ein Kapitel mit vorlesbarem Text aus.") }
+        guard !rendered.isEmpty else { throw StudioError.message(L10n.text("Wähle mindestens ein Kapitel mit vorlesbarem Text aus.")) }
         await update(.exporting)
         let file = try AudiobookExport.write(rendered, for: draft, to: destination, bitrate: bitrate, existingFile: existingFile)
         return RenderSummary(url: file.url, duration: file.duration, chapters: rendered.count)
@@ -301,7 +302,7 @@ actor VoiceEngine {
             let model = try await load(settings.model, checkpoint: settings.localCheckpoint, key: key, update: update)
             return PreparedVoice(model: model, prompt: settings.presetPrompt(), reference: nil)
         case .clone:
-            guard let reference = settings.reference else { throw StudioError.message("Die Stimmprobe fehlt.") }
+            guard let reference = settings.reference else { throw StudioError.message(L10n.text("Die Stimmprobe fehlt.")) }
             let model = try await load(.clone, checkpoint: settings.localCheckpoint, key: key, update: update)
             let clip = workspace.appendingPathComponent(reference.file)
             let (_, samples) = try loadAudioArray(from: clip, sampleRate: model.sampleRate)
@@ -334,7 +335,7 @@ actor VoiceEngine {
         active = nil
         Memory.clearCache()
         Memory.cacheLimit = 256 * 1_024 * 1_024
-        await update(.preparing("\(kind.label) laden …", nil))
+        await update(.loading(kind, nil))
         let directory: URL
         if let checkpoint {
             directory = checkpoint
@@ -348,7 +349,7 @@ actor VoiceEngine {
             } else {
                 try Task.checkCancellation()
                 directory = try await client.downloadSnapshot(of: repo, matching: files) { progress in
-                    update(.preparing("\(kind.label) laden …", progress.totalUnitCount > 0 ? progress.fractionCompleted : nil))
+                    update(.loading(kind, progress.totalUnitCount > 0 ? progress.fractionCompleted : nil))
                 }
             }
         }
@@ -359,7 +360,7 @@ actor VoiceEngine {
         let model = try await Qwen3TTSModel.fromModelDirectory(directory)
         try Task.checkCancellation()
         guard model.sampleRate == AudiobookExport.sampleRate else {
-            throw StudioError.message("Dieses Qwen3-TTS-Modell verwendet eine nicht unterstützte Abtastrate.")
+            throw StudioError.message(L10n.text("Dieses Qwen3-TTS-Modell verwendet eine nicht unterstützte Abtastrate."))
         }
         active = ActiveModel(key: identity, model: model)
         return model
@@ -382,7 +383,7 @@ actor VoiceEngine {
               tokenizer, ["config.json", "model.safetensors"].allSatisfy({
                   existing.fileExists(atPath: url.appendingPathComponent("speech_tokenizer/\($0)").path)
               }) else {
-            throw StudioError.message("Wähle einen vollständigen Qwen3-TTS-MLX-Modellordner für „\(kind.label)“.")
+            throw StudioError.message(L10n.text("Wähle einen vollständigen Qwen3-TTS-MLX-Modellordner für „%@“.", kind.label))
         }
     }
 
@@ -463,7 +464,7 @@ enum PCM {
         guard let first = samples.firstIndex(where: { abs($0) > 0.001 }),
               let last = samples.lastIndex(where: { abs($0) > 0.001 }), last - first > 1_200,
               samples.allSatisfy(\.isFinite) else {
-            throw StudioError.message("Das Modell hat für diesen Textabschnitt keine hörbare Stimme erzeugt.")
+            throw StudioError.message(L10n.text("Das Modell hat für diesen Textabschnitt keine hörbare Stimme erzeugt."))
         }
         let start = max(0, first - 1_080)
         let end = min(samples.count, last + 2_160)
@@ -472,7 +473,7 @@ enum PCM {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
               let channel = buffer.floatChannelData?[0] else {
-            throw StudioError.message("Der Audioabschnitt konnte nicht gespeichert werden.")
+            throw StudioError.message(L10n.text("Der Audioabschnitt konnte nicht gespeichert werden."))
         }
         buffer.frameLength = frameCount
         samples.withUnsafeBufferPointer { input in

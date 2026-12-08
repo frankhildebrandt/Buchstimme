@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct WorkspaceView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var model: EditorModel
     @State private var dropTargeted = false
     @Environment(\.openSettings) private var openSettings
@@ -51,13 +52,13 @@ struct WorkspaceView: View {
             set: { if !$0 { model.errorMessage = nil } }
         )) {
             if model.errorNeedsPreparationSettings {
-                Button("Einstellungen öffnen") {
+                Button(appLanguage.text("Einstellungen öffnen")) {
                     model.errorMessage = nil
                     settingsTab = .preparation
                     openSettings()
                 }
             }
-            Button("OK", role: .cancel) { model.errorMessage = nil }
+            Button(appLanguage.text("OK"), role: .cancel) { model.errorMessage = nil }
         } message: {
             Text(model.errorMessage ?? "")
         }
@@ -67,16 +68,16 @@ struct WorkspaceView: View {
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button { model.chooseBook() } label: {
-                Label("Buch öffnen", systemImage: "folder")
+                Label(appLanguage.text("Buch öffnen"), systemImage: "folder")
             }
             .disabled(model.isBusy)
-            .help("EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)")
+            .help(appLanguage.text("EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)"))
 
             Button { model.showsBooksLibrary = true } label: {
-                Label("Aus Apple Bücher", systemImage: "books.vertical")
+                Label(appLanguage.text("Aus Apple Bücher"), systemImage: "books.vertical")
             }
             .disabled(model.isBusy)
-            .help("Buch aus der Apple-Bücher-Bibliothek importieren (⇧⌘O)")
+            .help(appLanguage.text("Buch aus der Apple-Bücher-Bibliothek importieren (⇧⌘O)"))
 
             Menu {
                 ForEach(model.recents) { recent in
@@ -84,36 +85,37 @@ struct WorkspaceView: View {
                         .disabled(recent.id == model.draft?.id)
                 }
             } label: {
-                Label("Zuletzt bearbeitet", systemImage: "clock.arrow.circlepath")
+                Label(appLanguage.text("Zuletzt bearbeitet"), systemImage: "clock.arrow.circlepath")
             }
             .disabled(model.recents.isEmpty || model.isBusy)
-            .help("Zuletzt bearbeitete Bücher")
+            .help(appLanguage.text("Zuletzt bearbeitete Bücher"))
         }
 
         if let draft = model.draft {
             ToolbarItem(placement: .primaryAction) {
                 Button { model.preview() } label: {
-                    Label(model.previewTitle,
+                    Label(model.previewTitle(in: appLanguage),
                           systemImage: model.isPlaying ? "stop.fill" : "play.fill")
                 }
                 .disabled(!model.canPreview && !model.isPlaying)
-                .help("\(model.previewTitle) (⌘R)")
+                .help("\(model.previewTitle(in: appLanguage)) (⌘R)")
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button { model.chooseExport() } label: {
-                        Label("Als M4B-Datei sichern …", systemImage: "square.and.arrow.down")
+                        Label(appLanguage.text("Als M4B-Datei sichern …"), systemImage: "square.and.arrow.down")
                     }
                     if draft.listening.mode == .original {
-                        Button("Aufbereiten und einsprechen …") { model.chooseExport(preparing: true) }
+                        Button(appLanguage.text("Aufbereiten und einsprechen …")) { model.chooseExport(preparing: true) }
                             .disabled(!model.canPrepareAndExport)
                     }
                     Button { model.exportToBooks() } label: {
-                        Label("Zu Apple Bücher exportieren", systemImage: "books.vertical")
+                        Label(appLanguage.text("Zu Apple Bücher exportieren"), systemImage: "books.vertical")
                     }
                     .disabled(!model.hasBooksApp)
                 } label: {
-                    Label(draft.listening.mode == .adapted && draft.listening.options.isEnabled ? "Hörfassung exportieren" : "Exportieren",
+                    Label(appLanguage.text(draft.listening.mode == .adapted && draft.listening.options.isEnabled
+                                           ? "Hörfassung exportieren" : "Exportieren"),
                           systemImage: "square.and.arrow.up")
                 } primaryAction: {
                     model.chooseExport()
@@ -121,14 +123,15 @@ struct WorkspaceView: View {
                 .labelStyle(.titleAndIcon)
                 .disabled(!model.canExport)
                 .help(draft.listening.mode == .adapted && draft.listening.options.isEnabled
-                      ? "Mit \(draft.listening.provider.label) aufbereiten und als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)"
-                      : "Hörbuch als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)")
+                      ? appLanguage.text("Mit %@ aufbereiten und als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)",
+                                         draft.listening.provider.label(in: appLanguage))
+                      : appLanguage.text("Hörbuch als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)"))
             }
             ToolbarItem(placement: .primaryAction) {
                 Button { model.showInspector.toggle() } label: {
-                    Label("Inspektor", systemImage: "sidebar.right")
+                    Label(appLanguage.text("Inspektor"), systemImage: "sidebar.right")
                 }
-                .help(model.showInspector ? "Inspektor ausblenden (⌥⌘I)" : "Inspektor einblenden (⌥⌘I)")
+                .help(appLanguage.text(model.showInspector ? "Inspektor ausblenden (⌥⌘I)" : "Inspektor einblenden (⌥⌘I)"))
             }
         }
     }
@@ -153,20 +156,20 @@ struct WorkspaceView: View {
                 }
                 .accessibilityHidden(true)
                 VStack(spacing: 6) {
-                    Text("Hörbuch erstellen")
+                    Text(appLanguage.text("Hörbuch erstellen"))
                         .font(.system(size: 38, weight: .semibold, design: .serif))
-                    Text("EPUB, PDF, Markdown oder DOCX hier ablegen")
+                    Text(appLanguage.text("EPUB, PDF, Markdown oder DOCX hier ablegen"))
                         .font(.title3)
                         .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 10) {
                     Button { model.showsBooksLibrary = true } label: {
-                        Label("Aus Apple Bücher …", systemImage: "books.vertical")
+                        Label(appLanguage.text("Aus Apple Bücher …"), systemImage: "books.vertical")
                     }
                     .buttonStyle(.borderedProminent)
                     .help("⇧⌘O")
                     Button { model.chooseBook() } label: {
-                        Label("Datei öffnen …", systemImage: "folder")
+                        Label(appLanguage.text("Datei öffnen …"), systemImage: "folder")
                     }
                     .buttonStyle(.bordered)
                     .help("⌘O")
@@ -189,7 +192,7 @@ struct WorkspaceView: View {
 
             if !model.recents.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Zuletzt bearbeitet")
+                    Text(appLanguage.text("Zuletzt bearbeitet"))
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
@@ -213,7 +216,7 @@ struct WorkspaceView: View {
                 .frame(width: 470)
                 .padding(.top, 22)
             } else {
-                Text("Lokale Spracherzeugung mit MLX")
+                Text(appLanguage.text("Lokale Spracherzeugung mit MLX"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.top, 20)
@@ -230,10 +233,10 @@ struct WorkspaceView: View {
             ActivityPanel(activity: activity, started: model.activityStarted) { model.cancel() }
                 .background(.bar)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if model.notice != nil || model.draft?.lastExport != nil {
+        } else if model.notice(in: appLanguage) != nil || model.draft?.lastExport != nil {
             Divider()
             HStack(spacing: 12) {
-                if let notice = model.notice {
+                if let notice = model.notice(in: appLanguage) {
                     Label(notice, systemImage: "info.circle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -249,14 +252,14 @@ struct WorkspaceView: View {
                 Spacer()
                 if let url = model.draft?.lastExport {
                     Button { model.addToBooks(url) } label: {
-                        Label("Zu Apple Bücher hinzufügen", systemImage: "books.vertical")
+                        Label(appLanguage.text("Zu Apple Bücher hinzufügen"), systemImage: "books.vertical")
                     }
                     .disabled(!model.hasBooksApp)
                     Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
                         Image(systemName: "folder")
                     }
-                    .help("Export im Finder zeigen")
-                    .accessibilityLabel("Export im Finder zeigen")
+                    .help(appLanguage.text("Export im Finder zeigen"))
+                    .accessibilityLabel(appLanguage.text("Export im Finder zeigen"))
                 }
             }
             .padding(.vertical, 8)
@@ -278,6 +281,7 @@ private struct RecentButtonStyle: ButtonStyle {
 }
 
 private struct BookWorkspace: View {
+    @Environment(\.appLanguage) private var appLanguage
     private enum Field: Hashable { case chapters, title, text }
 
     @Bindable var model: EditorModel
@@ -296,14 +300,14 @@ private struct BookWorkspace: View {
                     preparationMenu
                         .disabled(model.isBusy)
                         .accessibilityIdentifier("prepareAndExport")
-                        .help("Ziel für die M4B-Datei wählen. Buchstimme bereitet die enthaltenen Kapitel auf und spricht sie ein.")
-                    Text(draft.listening.settingsSummary)
+                        .help(appLanguage.text("Ziel für die M4B-Datei wählen. Buchstimme bereitet die enthaltenen Kapitel auf und spricht sie ein."))
+                    Text(draft.listening.settingsSummary(in: appLanguage))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .help(draft.listening.cloudDisclosure ?? (draft.listening.options.isEnabled
+                        .help(draft.listening.cloudDisclosure(in: appLanguage) ?? appLanguage.text(draft.listening.options.isEnabled
                               ? "Die Aufbereitung läuft auf diesem Mac." : "Die automatische Aufbereitung ist ausgeschaltet."))
-                    if let blocker = model.prepareAndExportBlocker {
+                    if let blocker = model.prepareAndExportBlocker(in: appLanguage) {
                         Label(blocker, systemImage: "info.circle")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -317,17 +321,17 @@ private struct BookWorkspace: View {
                 Divider()
                 HStack {
                     Button { model.addChapter() } label: {
-                        Label("Kapitel hinzufügen", systemImage: "plus")
+                        Label(appLanguage.text("Kapitel hinzufügen"), systemImage: "plus")
                     }
                     .buttonStyle(.borderless)
                     .disabled(model.isBusy)
-                    .help("Neues Kapitel am Ende anlegen (⇧⌘N)")
+                    .help(appLanguage.text("Neues Kapitel am Ende anlegen (⇧⌘N)"))
                     Spacer()
-                    Text("\(draft.book.chapters.filter(\.included).count) von \(draft.book.chapters.count)")
+                    Text(appLanguage.text("%lld von %lld", draft.book.chapters.filter(\.included).count, draft.book.chapters.count))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                        .help("Kapitel im Hörbuch")
+                        .help(appLanguage.text("Kapitel im Hörbuch"))
                 }
                 .padding(12)
             }
@@ -347,17 +351,18 @@ private struct BookWorkspace: View {
             try? await Task.sleep(for: .milliseconds(60))
             focus = .chapters
         }
-        .confirmationDialog("Kapitel entfernen?", isPresented: Binding(
+        .confirmationDialog(appLanguage.text("Kapitel entfernen?"), isPresented: Binding(
             get: { model.chapterToRemove != nil },
             set: { if !$0 { model.chapterToRemove = nil } }
         ), titleVisibility: .visible) {
-            Button("Kapitel entfernen", role: .destructive) {
+            Button(appLanguage.text("Kapitel entfernen"), role: .destructive) {
                 if let id = model.chapterToRemove { model.removeChapter(id) }
             }
-            Button("Abbrechen", role: .cancel) { model.chapterToRemove = nil }
+            Button(appLanguage.text("Abbrechen"), role: .cancel) { model.chapterToRemove = nil }
         } message: {
             if let id = model.chapterToRemove, let chapter = model.chapter(id) {
-                Text("„\(chapter.title.trimmed.isEmpty ? "Ohne Titel" : chapter.title)“ und sein Text werden aus dem Projekt entfernt.")
+                Text(appLanguage.text("„%@“ und sein Text werden aus dem Projekt entfernt.",
+                                      chapter.title.trimmed.isEmpty ? appLanguage.text("Ohne Titel") : chapter.title))
             }
         }
     }
@@ -375,10 +380,10 @@ private struct BookWorkspace: View {
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
                 }
-                Text("\(draft.book.format.rawValue) · \(Formatting.duration(listeningTime, approximate: true))")
+                Text("\(draft.book.format.rawValue) · \(Formatting.duration(listeningTime, approximate: true, language: appLanguage))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .help("Geschätzte Hördauer der ausgewählten Kapitel")
+                    .help(appLanguage.text("Geschätzte Hördauer der ausgewählten Kapitel"))
             }
             Spacer(minLength: 0)
         }
@@ -389,7 +394,7 @@ private struct BookWorkspace: View {
     @ViewBuilder
     private var preparationMenu: some View {
         if model.canPrepareAndExport {
-            Menu("Aufbereiten und einsprechen …") {
+            Menu(appLanguage.text("Aufbereiten und einsprechen …")) {
                 preparationActions
             } primaryAction: {
                 model.chooseExport(preparing: true)
@@ -397,15 +402,15 @@ private struct BookWorkspace: View {
         } else {
             // Preparing text and changing its options are still available when a voice
             // requires a reference recording or when the book title is empty.
-            Menu("Aufbereiten und einsprechen …") { preparationActions }
+            Menu(appLanguage.text("Aufbereiten und einsprechen …")) { preparationActions }
         }
     }
 
     @ViewBuilder
     private var preparationActions: some View {
-        Button("Aufbereiten und einsprechen …") { model.chooseExport(preparing: true) }
+        Button(appLanguage.text("Aufbereiten und einsprechen …")) { model.chooseExport(preparing: true) }
             .disabled(!model.canPrepareAndExport)
-        Button("Nur Buch aufbereiten") { model.prepareBook(automatically: true) }
+        Button(appLanguage.text("Nur Buch aufbereiten")) { model.prepareBook(automatically: true) }
             .disabled(!model.canPrepareBook)
         Divider()
         PreparationControls(listening: $draft.listening)
@@ -419,7 +424,7 @@ private struct BookWorkspace: View {
 
     private var chapterList: some View {
         List(selection: $model.selectedID) {
-            Section("Kapitel") {
+            Section(appLanguage.text("Kapitel")) {
                 ForEach(Array(draft.book.chapters.enumerated()), id: \.element.id) { index, chapter in
                     chapterRow(chapter, number: index + 1)
                 }
@@ -450,7 +455,7 @@ private struct BookWorkspace: View {
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 18, alignment: .trailing)
             }
-            Text(chapter.title.trimmed.isEmpty ? "Ohne Titel" : chapter.title)
+            Text(chapter.title.trimmed.isEmpty ? appLanguage.text("Ohne Titel") : chapter.title)
                 .lineLimit(1)
                 .strikethrough(!chapter.included, color: .secondary)
                 .foregroundStyle(chapter.included ? Color.primary : Color.secondary)
@@ -458,20 +463,20 @@ private struct BookWorkspace: View {
             status(for: chapter)
         }
         .tag(chapter.id)
-        .help(chapter.included ? chapter.title : "Nicht im Hörbuch: \(chapter.title)")
+        .help(chapter.included ? chapter.title : appLanguage.text("Nicht im Hörbuch: %@", chapter.title))
         .contextMenu {
-            Button(chapter.included ? "Vom Hörbuch ausschließen" : "Ins Hörbuch aufnehmen") {
+            Button(appLanguage.text(chapter.included ? "Vom Hörbuch ausschließen" : "Ins Hörbuch aufnehmen")) {
                 var updated = chapter
                 updated.included.toggle()
                 model.changeChapter(updated)
             }
             Divider()
-            Button("Nach oben") { model.moveChapter(chapter.id, by: -1) }
+            Button(appLanguage.text("Nach oben")) { model.moveChapter(chapter.id, by: -1) }
                 .disabled(draft.book.chapters.first?.id == chapter.id)
-            Button("Nach unten") { model.moveChapter(chapter.id, by: 1) }
+            Button(appLanguage.text("Nach unten")) { model.moveChapter(chapter.id, by: 1) }
                 .disabled(draft.book.chapters.last?.id == chapter.id)
             Divider()
-            Button("Kapitel entfernen …", role: .destructive) { model.requestRemoveChapter(chapter.id) }
+            Button(appLanguage.text("Kapitel entfernen …"), role: .destructive) { model.requestRemoveChapter(chapter.id) }
         }
     }
 
@@ -481,26 +486,26 @@ private struct BookWorkspace: View {
             if rendering.finished.contains(chapter.id) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.white, .green)
-                    .accessibilityLabel("Fertig")
+                    .accessibilityLabel(appLanguage.text("Fertig"))
             } else if rendering.current == chapter.id {
                 Image(systemName: "waveform")
                     .foregroundStyle(model.selectedID == chapter.id ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
                     .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, options: .repeating)
-                    .accessibilityLabel("Wird gesprochen")
+                    .accessibilityLabel(appLanguage.text("Wird gesprochen"))
             } else if rendering.preparing == chapter.id {
                 Image(systemName: "text.badge.checkmark")
                     .foregroundStyle(.tint)
-                    .accessibilityLabel("Wird aufbereitet")
+                    .accessibilityLabel(appLanguage.text("Wird aufbereitet"))
             } else {
                 Image(systemName: "circle.dotted")
                     .foregroundStyle(.tertiary)
-                    .accessibilityLabel("Ausstehend")
+                    .accessibilityLabel(appLanguage.text("Ausstehend"))
             }
         } else if !chapter.included {
             Image(systemName: "speaker.slash")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel("Nicht im Hörbuch")
+                .accessibilityLabel(appLanguage.text("Nicht im Hörbuch"))
         }
     }
 
@@ -513,17 +518,17 @@ private struct BookWorkspace: View {
             )
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center, spacing: 14) {
-                    TextField("Kapiteltitel", text: selected.title)
+                    TextField(appLanguage.text("Kapiteltitel"), text: selected.title)
                         .textFieldStyle(.plain)
                         .font(.system(size: 30, weight: .semibold, design: .serif))
                         .focused($focus, equals: .title)
                         .onSubmit { focus = .text }
-                        .accessibilityLabel("Kapiteltitel")
-                    Toggle("Im Hörbuch", isOn: selected.included)
+                        .accessibilityLabel(appLanguage.text("Kapiteltitel"))
+                    Toggle(appLanguage.text("Im Hörbuch"), isOn: selected.included)
                         .toggleStyle(.switch)
                         .controlSize(.mini)
                         .fixedSize()
-                        .help("Kapitel ins Hörbuch aufnehmen (⇧⌘I)")
+                        .help(appLanguage.text("Kapitel ins Hörbuch aufnehmen (⇧⌘I)"))
                 }
                 .disabled(model.isBusy)
                 .padding(.horizontal, 28)
@@ -542,29 +547,33 @@ private struct BookWorkspace: View {
                     .focused($focus, equals: .text)
                     .disabled(model.isBusy)
                     .opacity(chapter.included ? 1 : 0.6)
-                    .accessibilityLabel("Sprechtext")
+                    .accessibilityLabel(appLanguage.text("Sprechtext"))
                 Divider()
                 HStack(spacing: 12) {
                     let bytes = selected.wrappedValue.text.utf8.count
-                    Text("\(Formatting.number(selected.wrappedValue.text.count)) Zeichen · \(Formatting.duration(Formatting.listeningTime(forBytes: bytes), approximate: true))")
+                    let count = selected.wrappedValue.text.count
+                    let duration = Formatting.duration(Formatting.listeningTime(forBytes: bytes),
+                                                       approximate: true, language: appLanguage)
+                    Text(count == 1 ? appLanguage.text("1 Zeichen · %@", duration)
+                         : appLanguage.text("%@ Zeichen · %@", Formatting.number(count, language: appLanguage), duration))
                         .foregroundStyle(.secondary)
                         .font(.callout)
                         .monospacedDigit()
-                        .help("Geschätzte Hördauer dieses Kapitels")
+                        .help(appLanguage.text("Geschätzte Hördauer dieses Kapitels"))
                     Spacer()
                     if draft.listening.mode == .adapted {
                         Button { model.reviewPreparation() } label: {
-                            Label("Hörfassung …", systemImage: "text.badge.checkmark")
+                            Label(appLanguage.text("Hörfassung …"), systemImage: "text.badge.checkmark")
                         }
                         .disabled(!model.canReviewPreparation)
-                        .help("Vorschläge der Hörfassung prüfen (⌥⌘R)")
+                        .help(appLanguage.text("Vorschläge der Hörfassung prüfen (⌥⌘R)"))
                     }
                     Button { model.preview() } label: {
-                        Label(model.previewTitle,
+                        Label(model.previewTitle(in: appLanguage),
                               systemImage: model.isPlaying ? "stop.fill" : "play.fill")
                     }
                     .disabled(!model.canPreview && !model.isPlaying)
-                    .help("Markierten Text oder Kapitelanfang anhören (⌘R, in der Kapitelliste Leertaste für den Kapitelanfang)")
+                    .help(appLanguage.text("Markierten Text oder Kapitelanfang anhören (⌘R, in der Kapitelliste Leertaste für den Kapitelanfang)"))
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 10)
@@ -573,8 +582,8 @@ private struct BookWorkspace: View {
             .background(Color(nsColor: .textBackgroundColor))
             .id(chapter.id)
         } else {
-            ContentUnavailableView("Kein Kapitel ausgewählt", systemImage: "text.alignleft",
-                                   description: Text("Wähle ein Kapitel in der Seitenleiste."))
+            ContentUnavailableView(appLanguage.text("Kein Kapitel ausgewählt"), systemImage: "text.alignleft",
+                                   description: Text(appLanguage.text("Wähle ein Kapitel in der Seitenleiste.")))
         }
     }
 }

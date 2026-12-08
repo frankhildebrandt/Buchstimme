@@ -6,7 +6,7 @@ enum MarkdownImport {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let encoding: String.Encoding = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) ? .utf16 : .utf8
         guard var source = String(data: data, encoding: encoding) else {
-            throw StudioError.message("Die Markdown-Datei konnte nicht als UTF-8 oder UTF-16 gelesen werden.")
+            throw StudioError.localized("Die Markdown-Datei konnte nicht als UTF-8 oder UTF-16 gelesen werden.")
         }
         if source.first == "\u{FEFF}" { source.removeFirst() }
         try Task.checkCancellation()
@@ -104,7 +104,7 @@ enum MarkdownImport {
         finishChapter()
         try Task.checkCancellation()
         guard !chapters.isEmpty else {
-            throw StudioError.message("Die Markdown-Datei enthält keinen vorlesbaren Text.")
+            throw StudioError.localized("Die Markdown-Datei enthält keinen vorlesbaren Text.")
         }
         progress(1)
         return Book(metadata: BookMetadata(title: documentTitle ?? filename), chapters: chapters,

@@ -23,6 +23,7 @@ private struct BuchstimmeMain {
 struct BuchstimmeApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: BuchstimmeAppDelegate
     @State private var model = EditorModel()
+    @AppStorage(AppPreferences.Key.appLanguage) private var appLanguage = AppLanguage.german
 
     init() {
         AppPreferences.register()
@@ -31,6 +32,8 @@ struct BuchstimmeApp: App {
     var body: some Scene {
         Window("Buchstimme", id: "studio") {
             WorkspaceView(model: model)
+                .environment(\.appLanguage, appLanguage)
+                .environment(\.locale, appLanguage.locale)
                 .frame(minWidth: 900, minHeight: 600)
                 .task {
                     appDelegate.model = model
@@ -42,29 +45,32 @@ struct BuchstimmeApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             SidebarCommands()
-            StudioCommands(model: model)
+            StudioCommands(model: model, appLanguage: appLanguage)
         }
         Settings {
             SettingsView(model: model)
+                .environment(\.appLanguage, appLanguage)
+                .environment(\.locale, appLanguage.locale)
         }
     }
 }
 
 private struct StudioCommands: Commands {
     @Bindable var model: EditorModel
+    let appLanguage: AppLanguage
 
     private var hasDraft: Bool { model.draft != nil }
     private var hasChapter: Bool { model.selectedChapter != nil }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Buch öffnen …") { model.chooseBook() }
+            Button(appLanguage.text("Buch öffnen …")) { model.chooseBook() }
                 .keyboardShortcut("o")
                 .disabled(model.isBusy)
-            Button("Aus Apple Bücher importieren …") { model.showsBooksLibrary = true }
+            Button(appLanguage.text("Aus Apple Bücher importieren …")) { model.showsBooksLibrary = true }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(model.isBusy)
-            Menu("Zuletzt bearbeitet") {
+            Menu(appLanguage.text("Zuletzt bearbeitet")) {
                 ForEach(model.recents) { recent in
                     Button(recent.title) { model.reopen(recent) }
                         .disabled(recent.id == model.draft?.id)
@@ -72,29 +78,29 @@ private struct StudioCommands: Commands {
             }
             .disabled(model.recents.isEmpty || model.isBusy)
             Divider()
-            Button("Projekt schließen") { model.closeProject() }
+            Button(appLanguage.text("Projekt schließen")) { model.closeProject() }
                 .disabled(!hasDraft || model.isBusy)
         }
         CommandGroup(replacing: .importExport) {
-            Button("Als M4B-Datei sichern …") { model.chooseExport() }
+            Button(appLanguage.text("Als M4B-Datei sichern …")) { model.chooseExport() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(!model.canExport)
-            Button("Zu Apple Bücher exportieren") { model.exportToBooks() }
+            Button(appLanguage.text("Zu Apple Bücher exportieren")) { model.exportToBooks() }
                 .keyboardShortcut("e", modifiers: [.command, .shift, .option])
                 .disabled(!model.canExport || !model.hasBooksApp)
             if let url = model.draft?.lastExport {
-                Button("Letzten Export zu Apple Bücher hinzufügen") { model.addToBooks(url) }
+                Button(appLanguage.text("Letzten Export zu Apple Bücher hinzufügen")) { model.addToBooks(url) }
                     .disabled(!model.hasBooksApp)
             }
         }
 
         CommandGroup(after: .sidebar) {
-            Button(model.showInspector ? "Inspektor ausblenden" : "Inspektor einblenden") { model.showInspector.toggle() }
+            Button(appLanguage.text(model.showInspector ? "Inspektor ausblenden" : "Inspektor einblenden")) { model.showInspector.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 .disabled(!hasDraft)
             Divider()
             ForEach(Array(InspectorTab.allCases.enumerated()), id: \.element) { index, tab in
-                Button(tab.rawValue) {
+                Button(tab.label(in: appLanguage)) {
                     model.inspectorTab = tab
                     model.showInspector = true
                 }
@@ -104,49 +110,49 @@ private struct StudioCommands: Commands {
             Divider()
         }
 
-        CommandMenu("Kapitel") {
-            Button("Vorheriges Kapitel") { model.selectAdjacentChapter(-1) }
+        CommandMenu(appLanguage.text("Kapitel")) {
+            Button(appLanguage.text("Vorheriges Kapitel")) { model.selectAdjacentChapter(-1) }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
                 .disabled(!hasDraft)
-            Button("Nächstes Kapitel") { model.selectAdjacentChapter(1) }
+            Button(appLanguage.text("Nächstes Kapitel")) { model.selectAdjacentChapter(1) }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                 .disabled(!hasDraft)
             Divider()
-            Button(model.selectedChapter?.included == false ? "Ins Hörbuch aufnehmen" : "Vom Hörbuch ausschließen") {
+            Button(appLanguage.text(model.selectedChapter?.included == false ? "Ins Hörbuch aufnehmen" : "Vom Hörbuch ausschließen")) {
                 model.toggleIncluded()
             }
             .keyboardShortcut("i", modifiers: [.command, .shift])
             .disabled(!hasChapter || model.isBusy)
-            Button("Nach oben") { if let id = model.selectedID { model.moveChapter(id, by: -1) } }
+            Button(appLanguage.text("Nach oben")) { if let id = model.selectedID { model.moveChapter(id, by: -1) } }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option, .shift])
                 .disabled(!hasChapter || model.isBusy)
-            Button("Nach unten") { if let id = model.selectedID { model.moveChapter(id, by: 1) } }
+            Button(appLanguage.text("Nach unten")) { if let id = model.selectedID { model.moveChapter(id, by: 1) } }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option, .shift])
                 .disabled(!hasChapter || model.isBusy)
             Divider()
-            Button("Neues Kapitel") { model.addChapter() }
+            Button(appLanguage.text("Neues Kapitel")) { model.addChapter() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!hasDraft || model.isBusy)
-            Button("Kapitel entfernen …") { model.requestRemoveChapter() }
+            Button(appLanguage.text("Kapitel entfernen …")) { model.requestRemoveChapter() }
                 .disabled(!hasChapter || model.isBusy)
         }
 
-        CommandMenu("Hörbuch") {
-            Button(model.previewTitle) { model.preview() }
+        CommandMenu(appLanguage.text("Hörbuch")) {
+            Button(model.previewTitle(in: appLanguage)) { model.preview() }
                 .keyboardShortcut("r")
                 .disabled(!model.canPreview && !model.isPlaying)
-            Button("Aufbereiten und einsprechen …") { model.chooseExport(preparing: true) }
+            Button(appLanguage.text("Aufbereiten und einsprechen …")) { model.chooseExport(preparing: true) }
                 .disabled(!model.canPrepareAndExport)
-            Button("Nur Buch aufbereiten") { model.prepareBook(automatically: true) }
+            Button(appLanguage.text("Nur Buch aufbereiten")) { model.prepareBook(automatically: true) }
                 .disabled(!model.canPrepareBook)
-            Button("Hörfassung prüfen …") { model.reviewPreparation() }
+            Button(appLanguage.text("Hörfassung prüfen …")) { model.reviewPreparation() }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(!model.canReviewPreparation)
             Divider()
-            Button("Stimme als Standard sichern") { model.saveVoiceAsDefault() }
+            Button(appLanguage.text("Stimme als Standard sichern")) { model.saveVoiceAsDefault() }
                 .disabled(!hasDraft)
             Divider()
-            Button("Vorgang unterbrechen") { model.cancel() }
+            Button(appLanguage.text("Vorgang unterbrechen")) { model.cancel() }
                 .keyboardShortcut(".")
                 .disabled(!model.isBusy || model.activity?.cancelling == true)
         }
@@ -168,10 +174,11 @@ final class BuchstimmeAppDelegate: NSObject, NSApplicationDelegate {
         }
         if !activity.cancelling {
             let alert = NSAlert()
-            alert.messageText = "Buchstimme beenden?"
-            alert.informativeText = "„\(activity.title.replacingOccurrences(of: " …", with: ""))“ läuft noch. Bereits gesprochene Abschnitte bleiben gespeichert und werden beim nächsten Export weiterverwendet."
-            alert.addButton(withTitle: "Weiterarbeiten")
-            alert.addButton(withTitle: "Beenden")
+            alert.messageText = L10n.text("Buchstimme beenden?")
+            let title = activity.title.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "…")))
+            alert.informativeText = L10n.text("„%@“ läuft noch. Bereits gesprochene Abschnitte bleiben gespeichert und werden beim nächsten Export weiterverwendet.", title)
+            alert.addButton(withTitle: L10n.text("Weiterarbeiten"))
+            alert.addButton(withTitle: L10n.text("Beenden"))
             alert.buttons.last?.hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }

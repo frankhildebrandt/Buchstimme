@@ -55,7 +55,7 @@ Die folgenden Optionen findest du unter **Buchstimme → Einstellungen …** (�
 
 | Bereich | Einstellungen |
 | --- | --- |
-| Allgemein | Letztes Projekt beim Start öffnen und nach einem Export im Hintergrund eine Mitteilung senden. |
+| Allgemein | App-Sprache wählen, letztes Projekt beim Start öffnen und nach einem Export im Hintergrund eine Mitteilung senden. |
 | Stimme | Profil, Stimme, Sprechstil und Pausen für neue Bücher. Im Inspektor übernimmt **Als Standard für neue Bücher sichern** die Einstellungen des aktuellen Buchs. |
 | Export | Zielordner, automatische Übergabe an Apple Bücher und AAC-Bitrate (32, 48 oder 64 kbit/s). |
 | Textaufbereitung | API-Schlüssel und Modellnamen für OpenAI und Anthropic. |

@@ -4,7 +4,7 @@ import Foundation
 /// Adds a text track referenced by `chap` and iTunes audiobook metadata to Apple's AAC container.
 enum QuickTimeChapters {
     private static let timescale: UInt32 = 1_000
-    private static let invalid = StudioError.message("Der AAC-Container konnte nicht als Hörbuch fertiggestellt werden.")
+    private static let invalid = StudioError.localized("Der AAC-Container konnte nicht als Hörbuch fertiggestellt werden.")
 
     static func install(_ marks: [ChapterMark], frames: Int64, metadata: BookMetadata, cover: Data?,
                         language: VoiceLanguage, in url: URL) throws {
@@ -33,7 +33,7 @@ enum QuickTimeChapters {
         let chapterText = try marks.map { mark -> Data in
             let title = Data(mark.title.utf8)
             guard title.count <= Int(UInt16.max) else {
-                throw StudioError.message("Ein Kapiteltitel ist zu lang für das M4B-Format.")
+                throw StudioError.localized("Ein Kapiteltitel ist zu lang für das M4B-Format.")
             }
             let encoding = Box("encd", word(0x100)).data // QuickTime Unicode UTF-8 text encoding.
             return bytes(UInt16(title.count)) + title + encoding
@@ -259,7 +259,7 @@ private extension Array where Element == QuickTimeChapters.Box {
 private extension Data {
     func integer(at offset: Int, length: Int) throws -> UInt64 {
         guard offset >= 0, offset <= count - length else {
-            throw StudioError.message("Die Struktur des AAC-Containers ist unvollständig.")
+            throw StudioError.localized("Die Struktur des AAC-Containers ist unvollständig.")
         }
         return self[offset..<(offset + length)].reduce(0) { ($0 << 8) | UInt64($1) }
     }
@@ -267,7 +267,7 @@ private extension Data {
     mutating func set<T: FixedWidthInteger>(_ value: T, at offset: Int) throws {
         let data = QuickTimeChapters.bytes(value)
         guard offset >= 0, offset <= count - data.count else {
-            throw StudioError.message("Ein AAC-Containerfeld konnte nicht geschrieben werden.")
+            throw StudioError.localized("Ein AAC-Containerfeld konnte nicht geschrieben werden.")
         }
         replaceSubrange(offset..<(offset + data.count), with: data)
     }
