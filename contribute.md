@@ -2,7 +2,7 @@
 
 ## Fehler melden
 
-Beschreibe im Issue die Schritte, mit denen sich der Fehler wiederholen lässt, das erwartete Ergebnis und was tatsächlich passiert ist. Nenne die macOS-Version und bei einem Fehler beim Import auch das Dateiformat. Für Probleme mit der Sprachausgabe helfen das gewählte Stimmprofil und die Sprache. Ein kurzer selbst geschriebener Beispieltext reicht oft aus, um den Fehler nachzustellen. [Issue öffnen](https://github.com/frankhildebrandt/pdfepubtoslopaudiobook/issues/new)
+Beschreibe im Issue die Schritte, mit denen sich der Fehler wiederholen lässt, das erwartete Ergebnis und was tatsächlich passiert ist. Nenne die macOS-Version und bei einem Fehler beim Import auch das Dateiformat. Für Probleme mit der Sprachausgabe helfen das gewählte Stimmprofil und die Sprache. Ein kurzer selbst geschriebener Beispieltext reicht oft aus, um den Fehler nachzustellen. [Issue öffnen](https://github.com/frankhildebrandt/Buchstimme/issues/new)
 
 ## Lokal bauen
 
@@ -30,6 +30,6 @@ Der Standardlauf prüft unter anderem Import, Kapitelverarbeitung, M4B-Export un
 
 ## Pull Request einreichen
 
-Erstelle für die Änderung einen Branch und öffne einen Pull Request gegen `main`. Beschreibe, welches Problem du löst und wie du die Änderung geprüft hast. Bei einer Fehlerkorrektur hilft ein Test in `Tests/`, der den Fehler reproduziert. Bei einer Änderung an der Oberfläche hilft ein Screenshot. [Pull Requests](https://github.com/frankhildebrandt/pdfepubtoslopaudiobook/pulls)
+Erstelle für die Änderung einen Branch und öffne einen Pull Request gegen `main`. Beschreibe, welches Problem du löst und wie du die Änderung geprüft hast. Bei einer Fehlerkorrektur hilft ein Test in `Tests/`, der den Fehler reproduziert. Bei einer Änderung an der Oberfläche hilft ein Screenshot. [Pull Requests](https://github.com/frankhildebrandt/Buchstimme/pulls)
 
 Eigene Beiträge zum Projekt stehen unter der GNU Affero General Public License Version 3 (`AGPL-3.0-only`). Gib bei übernommenem Material die Quelle und die zugehörige Lizenz an. [Lizenztext](LICENSE)
