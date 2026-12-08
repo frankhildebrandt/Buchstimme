@@ -68,7 +68,7 @@ enum AudiobookExport {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: output.processingFormat, frameCapacity: 65_536),
               let silence = AVAudioPCMBuffer(pcmFormat: output.processingFormat, frameCapacity: 65_536),
               let samples = silence.floatChannelData?[0] else {
-            throw StudioError.message("Der Audiopuffer konnte nicht angelegt werden.")
+            throw StudioError.message(L10n.text("Der Audiopuffer konnte nicht angelegt werden."))
         }
         samples.update(repeating: 0, count: Int(silence.frameCapacity))
 
@@ -84,19 +84,19 @@ enum AudiobookExport {
                 if segmentIndex > 0 { frames += try pause(settings.segmentPause, using: silence, to: output) }
                 let source = try AVAudioFile(forReading: segment)
                 guard source.processingFormat == output.processingFormat, source.length > 0 else {
-                    throw StudioError.message("Ein Audioabschnitt in „\(chapter.title)“ konnte nicht gelesen werden.")
+                    throw StudioError.message(L10n.text("Ein Audioabschnitt in „%@“ konnte nicht gelesen werden.", chapter.title))
                 }
                 while source.framePosition < source.length {
                     try source.read(into: buffer)
                     guard buffer.frameLength > 0 else {
-                        throw StudioError.message("Ein Audioabschnitt in „\(chapter.title)“ ist unvollständig.")
+                        throw StudioError.message(L10n.text("Ein Audioabschnitt in „%@“ ist unvollständig.", chapter.title))
                     }
                     try output.write(from: buffer)
                     frames += Int64(buffer.frameLength)
                 }
             }
         }
-        guard frames > 0 else { throw StudioError.message("Es gibt keine Audiodaten zum Exportieren.") }
+        guard frames > 0 else { throw StudioError.message(L10n.text("Es gibt keine Audiodaten zum Exportieren.")) }
         return (marks, frames)
     }
 

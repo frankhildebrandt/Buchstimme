@@ -20,7 +20,7 @@ struct PreparationKeychain: Sendable {
         if status == errSecItemNotFound { return nil }
         try check(status)
         guard let bytes = result as? Data, let key = String(data: bytes, encoding: .utf8) else {
-            throw StudioError.message("Der API-Schlüssel konnte nicht aus dem Schlüsselbund gelesen werden.")
+            throw StudioError.message(L10n.text("Der API-Schlüssel konnte nicht aus dem Schlüsselbund gelesen werden."))
         }
         return key
     }
@@ -28,7 +28,7 @@ struct PreparationKeychain: Sendable {
     func save(_ value: String, for provider: PreparationProvider) throws {
         let key = value.trimmed
         guard !key.isEmpty, key.allSatisfy({ !$0.isWhitespace && !$0.isNewline }) else {
-            throw StudioError.message("Gib einen API-Schlüssel ohne Leerzeichen ein.")
+            throw StudioError.message(L10n.text("Gib einen API-Schlüssel ohne Leerzeichen ein."))
         }
         let request = query(provider)
         let valueField = [kSecValueData as String: Data(key.utf8)]
@@ -61,13 +61,13 @@ struct PreparationKeychain: Sendable {
 
     private func check(_ status: OSStatus) throws {
         guard status == errSecSuccess else {
-            throw StudioError.message("Der macOS-Schlüsselbund konnte den Vorgang nicht abschließen (\(status)).")
+            throw StudioError.message(L10n.text("Der macOS-Schlüsselbund konnte den Vorgang nicht abschließen (%lld).", Int(status)))
         }
     }
 }
 
 enum PreparationPrompt {
-    static func instructions(for options: PreparationOptions, hasImage: Bool = false) -> String {
+    static func instructions(for options: PreparationOptions, hasImage: Bool = false, noteLanguage: AppLanguage = .current) -> String {
         let wording = options.reviseText ? """
             Keep the language, authorial voice, meaning, facts, names, quotations, numbers and units.
             Never summarize prose, add facts, translate, or change chapter names. Leave unfamiliar abbreviations as written.
@@ -109,7 +109,7 @@ enum PreparationPrompt {
             to be spoken in "text". \(directions)
             When giving a cue, choose one audible decision suited to this passage: a brief pause before a change of speaker,
             a slight emphasis on a contrast, or a change of pace through a list. Keep it concise and separate from "text".
-            Write "note" as a brief German description of what changed.
+            Write "note" as a brief description of what changed. Use \(noteLanguage.languageForModel) only for "note".
             Use an empty "note" for an unchanged extract. Return the JSON without a Markdown fence.
             """
     }
@@ -143,17 +143,17 @@ enum PreparationPrompt {
         if withImage {
             struct Evidence: Decodable { let canDescribeFigure: Bool }
             guard (try? JSONDecoder().decode(Evidence.self, from: data))?.canDescribeFigure == true else {
-                throw InvalidPreparation(message: "Die Abbildung lässt sich nicht zuverlässig beschreiben.")
+                throw InvalidPreparation(message: L10n.text("Die Abbildung lässt sich nicht zuverlässig beschreiben."))
             }
         }
         guard let edit = try? JSONDecoder().decode(ListeningEdit.self, from: data) else {
-            throw InvalidPreparation(message: "Das Textmodell hat keinen vollständigen Vorschlag geliefert.")
+            throw InvalidPreparation(message: L10n.text("Das Textmodell hat keinen vollständigen Vorschlag geliefert."))
         }
         let prepared = try edit.validated(for: section, options: options)
         let neighbours = [String(section.previousContext.suffix(180)), String(section.nextContext.prefix(180))]
         for passage in neighbours.map(\.narrationText) where passage.count >= 24 {
             if !section.text.contains(passage), prepared.text.contains(passage) {
-                throw InvalidPreparation(message: "Der Vorschlag wiederholt Text aus einem benachbarten Abschnitt.")
+                throw InvalidPreparation(message: L10n.text("Der Vorschlag wiederholt Text aus einem benachbarten Abschnitt."))
             }
         }
         return prepared
@@ -225,7 +225,7 @@ struct CloudPreparation: Sendable {
                 "output_config": ["format": ["type": "json_schema", "schema": schema]]
             ]
         case .local:
-            throw StudioError.message("Für lokale Vorschläge ist kein Cloud-Anbieter erforderlich.")
+            throw StudioError.message(L10n.text("Für lokale Vorschläge ist kein Cloud-Anbieter erforderlich."))
         }
 
         var request = URLRequest(url: url, timeoutInterval: 90)
@@ -239,7 +239,7 @@ struct CloudPreparation: Sendable {
     func response(for section: PreparationSection, options: PreparationOptions, using session: URLSession) async throws -> String {
         let (data, response) = try await session.data(for: request(for: section, options: options))
         guard let status = (response as? HTTPURLResponse)?.statusCode else {
-            throw StudioError.message("\(provider.label) hat keine HTTP-Antwort geliefert.")
+            throw StudioError.message(L10n.text("%@ hat keine HTTP-Antwort geliefert.", provider.label))
         }
         return try output(from: data, status: status)
     }
@@ -254,7 +254,7 @@ struct CloudPreparation: Sendable {
             case 500...599: reason = "Versuche es später erneut."
             default: reason = "Der Vorschlag konnte nicht erstellt werden."
             }
-            throw StudioError.message("\(provider.label) meldet HTTP \(status). \(reason)")
+            throw StudioError.message(L10n.text("%@ meldet HTTP %lld. %@", provider.label, status, L10n.text(reason)))
         }
 
         struct Block: Decodable {
@@ -289,7 +289,7 @@ struct CloudPreparation: Sendable {
             text = nil
         }
         guard let text, !text.trimmed.isEmpty else {
-            throw InvalidPreparation(message: "\(provider.label) hat keinen vollständigen Textvorschlag geliefert.")
+            throw InvalidPreparation(message: L10n.text("%@ hat keinen vollständigen Textvorschlag geliefert.", provider.label))
         }
         return text
     }

@@ -71,7 +71,7 @@ final class BookPreparationRun {
                         continue
                     } catch {
                         try Task.checkCancellation()
-                        throw StudioError.message("„\(section.chapterTitle)“, Abschnitt \(section.index + 1): \(error.localizedDescription)")
+                        throw StudioError.message(L10n.text("„%@“, Abschnitt %lld: %@", section.chapterTitle, section.index + 1, error.localizedDescription))
                     }
                     try Task.checkCancellation()
                     if purpose == .suggestions, record.accepted != nil, record.manualChoice == nil,

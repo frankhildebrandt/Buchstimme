@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct AppleBooksPicker: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Environment(\.dismiss) private var dismiss
     @State private var library: AppleBooksLibrary?
     @State private var selection: URL?
@@ -21,32 +22,32 @@ struct AppleBooksPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
-                Label("Apple Bücher", systemImage: "books.vertical")
+                Label(appLanguage.text("Apple Bücher"), systemImage: "books.vertical")
                     .font(.title2.weight(.semibold))
                 Spacer()
                 Button { refresh += 1 } label: {
-                    Label("Aktualisieren", systemImage: "arrow.clockwise")
+                    Label(appLanguage.text("Aktualisieren"), systemImage: "arrow.clockwise")
                         .labelStyle(.iconOnly)
                 }
-                .help("Bibliothek aktualisieren")
+                .help(appLanguage.text("Bibliothek aktualisieren"))
                 .disabled(library == nil)
-                Button("Ordner wählen …", action: chooseFolder)
+                Button(appLanguage.text("Ordner wählen …"), action: chooseFolder)
             }
-            TextField("Titel oder Autor suchen", text: $query)
+            TextField(appLanguage.text("Titel oder Autor suchen"), text: $query)
                 .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Titel oder Autor suchen")
+                .accessibilityLabel(appLanguage.text("Titel oder Autor suchen"))
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if library?.restricted == true && library?.titles.isEmpty == false {
-                Text("macOS konnte den Zugriff auf einen Bibliotheksordner nicht gewähren.")
+                Text(appLanguage.text("macOS konnte den Zugriff auf einen Bibliotheksordner nicht gewähren."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
-                Button("Abbrechen") { dismiss() }
+                Button(appLanguage.text("Abbrechen")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Importieren") {
+                Button(appLanguage.text("Importieren")) {
                     if let title = results.first(where: { $0.id == selection }) { open(title) }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -61,17 +62,18 @@ struct AppleBooksPicker: View {
     @ViewBuilder
     private var content: some View {
         if library == nil {
-            ProgressView("Bibliothek lesen …")
+            ProgressView(appLanguage.text("Bibliothek lesen …"))
         } else if library?.titles.isEmpty == true {
             ContentUnavailableView(
-                library?.restricted == true ? "Bibliothek nicht lesbar" : "Keine verfügbaren Bücher",
+                appLanguage.text(library?.restricted == true ? "Bibliothek nicht lesbar" : "Keine verfügbaren Bücher"),
                 systemImage: "books.vertical",
-                description: Text(library?.restricted == true
+                description: Text(appLanguage.text(library?.restricted == true
                     ? "Wähle über „Ordner wählen …“ einen Ordner, für den macOS den Zugriff erlaubt."
-                    : "Lade den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien.")
+                    : "Lade den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien."))
             )
         } else if results.isEmpty {
-            ContentUnavailableView.search(text: query)
+            ContentUnavailableView(appLanguage.text("Keine Suchergebnisse"), systemImage: "magnifyingglass",
+                                   description: Text(appLanguage.text("Keine Ergebnisse für „%@“.", query)))
         } else {
             List(results, selection: $selection) { title in
                 HStack(spacing: 10) {
@@ -94,7 +96,7 @@ struct AppleBooksPicker: View {
             }
             .contextMenu(forSelectionType: URL.self) { selected in
                 if let title = results.first(where: { selected.contains($0.id) }) {
-                    Button("Importieren") { open(title) }
+                    Button(appLanguage.text("Importieren")) { open(title) }
                 }
             } primaryAction: { selected in
                 if let title = results.first(where: { selected.contains($0.id) }) { open(title) }
@@ -127,8 +129,8 @@ struct AppleBooksPicker: View {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = folder ?? AppleBooksLibrary.locations.first
-        panel.prompt = "Ordner lesen"
-        panel.message = "Wähle den Ordner mit den lokalen EPUB- und PDF-Dateien."
+        panel.prompt = appLanguage.text("Ordner lesen")
+        panel.message = appLanguage.text("Wähle den Ordner mit den lokalen EPUB- und PDF-Dateien.")
         if panel.runModal() == .OK, let url = panel.url {
             folder = url
             refresh += 1

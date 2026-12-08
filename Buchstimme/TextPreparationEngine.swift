@@ -23,7 +23,7 @@ actor TextPreparationEngine {
             let provider = recipe.provider
             guard provider != .local else { return .local }
             guard let key = try PreparationKeychain().key(for: provider) else {
-                throw StudioError.message("Hinterlege den API-Schlüssel für \(provider.label) in den Einstellungen.")
+                throw StudioError.message(L10n.text("Hinterlege den API-Schlüssel für %@ in den Einstellungen.", provider.label))
             }
             return .cloud(CloudPreparation(provider: provider, model: recipe.model, key: key))
         }

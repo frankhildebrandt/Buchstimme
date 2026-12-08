@@ -6,8 +6,9 @@ struct StudioActivity {
         case general, importing, loading, speaking, writing, preparing
     }
 
-    var title: String
-    var detail: String?
+    var titleKey: String
+    var loadingModel: VoiceModel?
+    var detail: ((AppLanguage) -> String)?
     var fraction: Double?
     var kind = Kind.general
     /// Estimated end of the current phase.
@@ -15,7 +16,14 @@ struct StudioActivity {
     /// Spoken audio per second of computing time.
     var speed: Double?
     var cancelling = false
-    var concurrentPreparation: String?
+    var concurrentPreparation: ((AppLanguage) -> String)?
+
+    var title: String { title(in: .current) }
+
+    func title(in language: AppLanguage) -> String {
+        if let loadingModel { return language.text(titleKey, loadingModel.label(in: language)) }
+        return language.text(titleKey)
+    }
 }
 
 /// Estimates the remaining time from recent progress, so earlier, faster or slower phases do not distort it.
@@ -52,6 +60,7 @@ struct ProgressEstimator {
 }
 
 struct ActivityPanel: View {
+    @Environment(\.appLanguage) private var appLanguage
     let activity: StudioActivity
     let started: Date?
     var compact = false
@@ -62,9 +71,9 @@ struct ActivityPanel: View {
             ActivitySymbol(kind: activity.kind)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(activity.title)
+                    Text(activity.title(in: appLanguage))
                         .fontWeight(.semibold)
-                    if let detail = activity.detail {
+                    if let detail = activity.detail?(appLanguage) {
                         Text(detail)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -72,7 +81,7 @@ struct ActivityPanel: View {
                     }
                     Spacer(minLength: 8)
                     if let fraction = activity.fraction {
-                        Text(fraction, format: .percent.precision(.fractionLength(0)))
+                        Text(fraction, format: .percent.precision(.fractionLength(0)).locale(appLanguage.locale))
                             .monospacedDigit()
                             .fontWeight(.semibold)
                             .contentTransition(.numericText(value: fraction))
@@ -89,17 +98,17 @@ struct ActivityPanel: View {
                 }
                 .progressViewStyle(.linear)
                 .tint(activity.cancelling ? .secondary : .accentColor)
-                .accessibilityLabel(activity.title)
-                if let preparation = activity.concurrentPreparation {
-                    Text("Parallel in Aufbereitung: \(preparation)")
+                .accessibilityLabel(activity.title(in: appLanguage))
+                if let preparation = activity.concurrentPreparation?(appLanguage) {
+                    Text(appLanguage.text("Parallel in Aufbereitung: %@", preparation))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).help(preparation)
                 }
                 if !compact { timing }
             }
             .font(.callout)
-            Button(activity.cancelling ? "Wird unterbrochen …" : "Unterbrechen", action: cancel)
+            Button(appLanguage.text(activity.cancelling ? "Wird unterbrochen …" : "Unterbrechen"), action: cancel)
                 .disabled(activity.cancelling)
-                .help("Vorgang unterbrechen (⌘.)")
+                .help(appLanguage.text("Vorgang unterbrechen (⌘.)"))
         }
         .padding(.vertical, compact ? 9 : 11)
         .padding(.horizontal, 16)
@@ -110,19 +119,23 @@ struct ActivityPanel: View {
             HStack(spacing: 14) {
                 if let started {
                     Label(Formatting.clock(context.date.timeIntervalSince(started)), systemImage: "clock")
-                        .help("Bisherige Dauer")
+                        .help(appLanguage.text("Bisherige Dauer"))
                 }
                 if let finish = activity.finish {
                     let remaining = finish.timeIntervalSince(context.date)
-                    Text(remaining > 1 ? "Noch \(Formatting.duration(remaining, approximate: true))" : "Gleich fertig")
-                        .help("Fertig voraussichtlich um \(finish.formatted(date: .omitted, time: .shortened)) Uhr")
+                    let time = finish.formatted(Date.FormatStyle(date: .omitted, time: .shortened,
+                                                                 locale: appLanguage.locale))
+                    Text(remaining > 1
+                         ? appLanguage.text("Noch %@", Formatting.duration(remaining, approximate: true, language: appLanguage))
+                         : appLanguage.text("Gleich fertig"))
+                        .help(appLanguage.text("Fertig voraussichtlich um %@ Uhr", time))
                 } else if activity.fraction != nil && activity.kind == .speaking {
-                    Text("Restzeit wird berechnet …")
+                    Text(appLanguage.text("Restzeit wird berechnet …"))
                 }
                 Spacer(minLength: 0)
                 if let speed = activity.speed {
-                    Text("\(Formatting.decimal(speed, digits: 1))× Echtzeit")
-                        .help("Gesprochene Audiodauer pro Sekunde Rechenzeit")
+                    Text(appLanguage.text("%@× Echtzeit", Formatting.decimal(speed, digits: 1, language: appLanguage)))
+                        .help(appLanguage.text("Gesprochene Audiodauer pro Sekunde Rechenzeit"))
                 }
             }
             .font(.caption)
@@ -226,6 +239,7 @@ struct ExportResult: Identifiable {
 }
 
 struct ExportCompletionView: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Environment(\.dismiss) private var dismiss
     @Bindable var model: EditorModel
     let result: ExportResult
@@ -234,7 +248,7 @@ struct ExportCompletionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Label("Hörbuch fertig", systemImage: "checkmark.circle.fill")
+            Label(appLanguage.text("Hörbuch fertig"), systemImage: "checkmark.circle.fill")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.primary, .green)
             HStack(alignment: .top, spacing: 18) {
@@ -249,9 +263,12 @@ struct ExportCompletionView: View {
                         Text(result.author).font(.title3).foregroundStyle(.secondary)
                     }
                     HStack(spacing: 14) {
-                        Label(Formatting.duration(result.duration), systemImage: "clock")
-                        Label(Formatting.bytes(result.bytes), systemImage: "internaldrive")
-                        Label("\(result.chapters) Kapitel", systemImage: "list.bullet")
+                        Label(Formatting.duration(result.duration, language: appLanguage), systemImage: "clock")
+                        Label(Formatting.bytes(result.bytes, language: appLanguage), systemImage: "internaldrive")
+                        Label(result.chapters == 1
+                              ? appLanguage.text("1 Kapitel")
+                              : appLanguage.text("%lld Kapitel", result.chapters),
+                              systemImage: "list.bullet")
                     }
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -264,7 +281,7 @@ struct ExportCompletionView: View {
                         .textSelection(.enabled)
                         .padding(.top, 2)
                     if result.addedToBooks {
-                        Label("An Apple Bücher übergeben", systemImage: "books.vertical.fill")
+                        Label(appLanguage.text("An Apple Bücher übergeben"), systemImage: "books.vertical.fill")
                             .font(.callout)
                             .foregroundStyle(.tint)
                             .padding(.top, 4)
@@ -277,13 +294,13 @@ struct ExportCompletionView: View {
                 Spacer(minLength: 0)
             }
             HStack {
-                Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([result.url]) }
+                Button(appLanguage.text("Im Finder zeigen")) { NSWorkspace.shared.activateFileViewerSelecting([result.url]) }
                 Spacer()
                 if result.addedToBooks {
-                    Button("Fertig") { dismiss() }
+                    Button(appLanguage.text("Fertig")) { dismiss() }
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Fertig") { dismiss() }
+                    Button(appLanguage.text("Fertig")) { dismiss() }
                         .keyboardShortcut(.cancelAction)
                     Button {
                         handingOff = true
@@ -291,14 +308,15 @@ struct ExportCompletionView: View {
                             defer { handingOff = false }
                             do {
                                 try await model.handOffToBooks(result.url)
-                                model.notice = "Hörbuch an Apple Bücher übergeben."
+                                model.showNotice("Hörbuch an Apple Bücher übergeben.")
                                 dismiss()
                             } catch {
                                 retryError = error.localizedDescription
                             }
                         }
                     } label: {
-                        Label(result.booksError != nil || retryError != nil ? "Übergabe erneut versuchen" : "Zu Apple Bücher hinzufügen",
+                        Label(appLanguage.text(result.booksError != nil || retryError != nil
+                                               ? "Übergabe erneut versuchen" : "Zu Apple Bücher hinzufügen"),
                               systemImage: "books.vertical")
                     }
                     .disabled(handingOff)

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct StudioInspector: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Bindable var model: EditorModel
     @Binding var draft: Draft
     @AppStorage(AppPreferences.Key.addToBooks) private var addToBooks = false
@@ -9,13 +10,13 @@ struct StudioInspector: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Inspektor", selection: $model.inspectorTab) {
-                ForEach(InspectorTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
+            Picker(appLanguage.text("Inspektor"), selection: $model.inspectorTab) {
+                ForEach(InspectorTab.allCases) { tab in Text(tab.label(in: appLanguage)).tag(tab) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(12)
-            .help("Stimme ⌘1 · Buch ⌘2 · Export ⌘3")
+            .help(appLanguage.text("Stimme ⌘1 · Buch ⌘2 · Export ⌘3"))
             Divider()
             Form {
                 switch model.inspectorTab {
@@ -38,33 +39,33 @@ struct StudioInspector: View {
     }
 
     private var readingMode: some View {
-        Section("Lesefassung") {
-            Picker("Lesefassung", selection: $draft.listening.mode) {
-                ForEach(ListeningMode.allCases) { mode in Text(mode.label).tag(mode) }
+        Section(appLanguage.text("Lesefassung")) {
+            Picker(appLanguage.text("Lesefassung"), selection: $draft.listening.mode) {
+                ForEach(ListeningMode.allCases) { mode in Text(mode.label(in: appLanguage)).tag(mode) }
             }
             .labelsHidden()
             if draft.listening.mode == .adapted {
                 PreparationControls(listening: $draft.listening)
-                if let details = draft.listening.cloudDisclosure {
+                if let details = draft.listening.cloudDisclosure(in: appLanguage) {
                     Text(details).font(.caption).foregroundStyle(.secondary)
-                    Button("API-Einstellungen …") {
+                    Button(appLanguage.text("API-Einstellungen …")) {
                         settingsTab = .preparation
                         openSettings()
                     }
                 }
                 if draft.listening.options.isEnabled {
-                    Text("Beim Export werden die enthaltenen Kapitel automatisch aufbereitet.")
+                    Text(appLanguage.text("Beim Export werden die enthaltenen Kapitel automatisch aufbereitet."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("Aktiviere Sprechtext oder Regiehinweise für die automatische Aufbereitung.")
+                    Text(appLanguage.text("Aktiviere Sprechtext oder Regiehinweise für die automatische Aufbereitung."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Button("Hörfassung prüfen …") { model.reviewPreparation() }
+                Button(appLanguage.text("Hörfassung prüfen …")) { model.reviewPreparation() }
                     .disabled(!model.canReviewPreparation)
             } else {
-                Text("Der Text wird so gesprochen, wie er im Editor steht.")
+                Text(appLanguage.text("Der Text wird so gesprochen, wie er im Editor steht."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -73,8 +74,8 @@ struct StudioInspector: View {
 
     @ViewBuilder
     private var voice: some View {
-        Section("Sprachmodell") {
-            Picker("Profil", selection: Binding(
+        Section(appLanguage.text("Sprachmodell")) {
+            Picker(appLanguage.text("Profil"), selection: Binding(
                 get: { draft.voice.model },
                 set: { profile in
                     guard profile != draft.voice.model else { return }
@@ -82,23 +83,24 @@ struct StudioInspector: View {
                     draft.voice.localCheckpoint = nil
                 }
             )) {
-                ForEach(VoiceModel.allCases) { model in Text(model.label).tag(model) }
+                ForEach(VoiceModel.allCases) { model in Text(model.label(in: appLanguage)).tag(model) }
             }
-            Text("Qwen3-TTS · \(draft.voice.model.variant.hasPrefix("0.6") ? "0,6" : "1,7") Mrd. Parameter · MLX")
+            Text(appLanguage.text("Qwen3-TTS · %@ Mrd. Parameter · MLX", Formatting.decimal(
+                draft.voice.model.variant.hasPrefix("0.6") ? 0.6 : 1.7, digits: 1, language: appLanguage)))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Picker("Sprache", selection: $draft.voice.language) {
-                ForEach(VoiceLanguage.allCases) { language in Text(language.label).tag(language) }
+            Picker(appLanguage.text("Sprache"), selection: $draft.voice.language) {
+                ForEach(VoiceLanguage.allCases) { language in Text(language.label(in: appLanguage)).tag(language) }
             }
             if draft.voice.localCheckpoint == nil {
                 Group {
                     switch draft.voice.model {
                     case .design:
-                        Text("Der Stimmentwurf verwendet zwei Modelle. Die App lädt sie bei der ersten Verwendung.")
+                        Text(appLanguage.text("Der Stimmentwurf verwendet zwei Modelle. Die App lädt sie bei der ersten Verwendung."))
                     case .customBF16:
-                        Text("Beim ersten Einsatz lädt die App rund 4,5 GB.")
+                        Text(appLanguage.text("Beim ersten Einsatz lädt die App rund %@ GB.", Formatting.decimal(4.5, digits: 1, language: appLanguage)))
                     default:
-                        Text("Die App lädt das Modell bei der ersten Verwendung.")
+                        Text(appLanguage.text("Die App lädt das Modell bei der ersten Verwendung."))
                     }
                 }
                 .font(.caption)
@@ -106,52 +108,52 @@ struct StudioInspector: View {
             }
         }
         if draft.voice.model.isPreset {
-            Section("Sprecherstimme") {
-                Picker("Stimme", selection: $draft.voice.speaker) {
+            Section(appLanguage.text("Sprecherstimme")) {
+                Picker(appLanguage.text("Stimme"), selection: $draft.voice.speaker) {
                     ForEach(VoiceSettings.speakers, id: \.self) { speaker in
                         Text(speaker.replacingOccurrences(of: "_", with: " ")).tag(speaker)
                     }
                 }
             }
             if draft.voice.model.usesSectionDirection {
-                Section("Sprechstil") {
-                    TextField("Sprechstil", text: $draft.voice.instruction,
-                              prompt: Text("z. B. ruhig, warm und deutlich"), axis: .vertical)
+                Section(appLanguage.text("Sprechstil")) {
+                    TextField(appLanguage.text("Sprechstil"), text: $draft.voice.instruction,
+                              prompt: Text(appLanguage.text("z. B. ruhig, warm und deutlich")), axis: .vertical)
                         .labelsHidden()
                         .lineLimit(3...6)
-                    Text("Freie Vorgabe für Tempo, Ton und Ausdruck – am besten auf Englisch.")
+                    Text(appLanguage.text("Freie Vorgabe für Tempo, Ton und Ausdruck – am besten auf Englisch."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
         } else if draft.voice.model == .design {
-            Section("Stimmbeschreibung") {
-                TextField("Stimmbeschreibung", text: $draft.voice.design,
-                          prompt: Text("Stimmklang, Alter, Akzent, Ausdruck"), axis: .vertical)
+            Section(appLanguage.text("Stimmbeschreibung")) {
+                TextField(appLanguage.text("Stimmbeschreibung"), text: $draft.voice.design,
+                          prompt: Text(appLanguage.text("Stimmklang, Alter, Akzent, Ausdruck")), axis: .vertical)
                     .labelsHidden()
                     .lineLimit(4...8)
-                Text("Die App erzeugt eine Stimmprobe und verwendet dieselbe Stimme für alle Kapitel.")
+                Text(appLanguage.text("Die App erzeugt eine Stimmprobe und verwendet dieselbe Stimme für alle Kapitel."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         } else {
-            Section("Referenzstimme") {
+            Section(appLanguage.text("Referenzstimme")) {
                 Button {
                     model.chooseReference()
                 } label: {
-                    Label(draft.voice.reference?.name ?? "Stimmprobe wählen …", systemImage: "waveform")
+                    Label(draft.voice.reference?.name ?? appLanguage.text("Stimmprobe wählen …"), systemImage: "waveform")
                         .lineLimit(1)
                 }
-                TextField("Wortlaut der Aufnahme", text: $draft.voice.referenceText,
-                          prompt: Text("Wortlaut der Aufnahme"), axis: .vertical)
+                TextField(appLanguage.text("Wortlaut der Aufnahme"), text: $draft.voice.referenceText,
+                          prompt: Text(appLanguage.text("Wortlaut der Aufnahme")), axis: .vertical)
                     .labelsHidden()
                     .lineLimit(3...7)
-                Text("Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut.")
+                Text(appLanguage.text("Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        if let message = draft.voice.validationMessage {
+        if let message = draft.voice.validationMessage(in: appLanguage) {
             Section {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.callout)
@@ -162,55 +164,56 @@ struct StudioInspector: View {
 
     private var advanced: some View {
         Section {
-            DisclosureGroup("Erweiterte Einstellungen") {
-                adjustment("Temperatur", value: $draft.voice.temperature, in: 0.15...1.2, step: 0.05)
-                adjustment("Top‑P", value: $draft.voice.topP, in: 0.5...1, step: 0.05)
-                Stepper("Top‑K \(draft.voice.topK)", value: $draft.voice.topK, in: 0...100)
-                adjustment("Wiederholungsstrafe", value: $draft.voice.repetitionPenalty, in: 1...1.4, step: 0.05)
+            DisclosureGroup(appLanguage.text("Erweiterte Einstellungen")) {
+                adjustment(appLanguage.text("Temperatur"), value: $draft.voice.temperature, in: 0.15...1.2, step: 0.05)
+                adjustment(appLanguage.text("Top‑P"), value: $draft.voice.topP, in: 0.5...1, step: 0.05)
+                Stepper(appLanguage.text("Top‑K %lld", draft.voice.topK), value: $draft.voice.topK, in: 0...100)
+                adjustment(appLanguage.text("Wiederholungsstrafe"), value: $draft.voice.repetitionPenalty, in: 1...1.4, step: 0.05)
 
                 if let url = draft.voice.localCheckpoint {
-                    LabeledContent("Modellordner", value: url.lastPathComponent)
-                    Button("Standardmodell verwenden") { draft.voice.localCheckpoint = nil }
+                    LabeledContent(appLanguage.text("Modellordner"), value: url.lastPathComponent)
+                    Button(appLanguage.text("Standardmodell verwenden")) { draft.voice.localCheckpoint = nil }
                 }
-                Button("MLX-Modellordner wählen …") { model.chooseCheckpoint() }
-                    .help("Eigenes Qwen3-TTS-Modell für das gewählte Profil verwenden")
+                Button(appLanguage.text("MLX-Modellordner wählen …")) { model.chooseCheckpoint() }
+                    .help(appLanguage.text("Eigenes Qwen3-TTS-Modell für das gewählte Profil verwenden"))
             }
         }
     }
 
     private var book: some View {
         Group {
-            Section("Cover") {
+            Section(appLanguage.text("Cover")) {
                 HStack(spacing: 12) {
                     BookCover(data: draft.book.cover, width: 57, height: 72)
                     VStack(alignment: .leading, spacing: 7) {
-                        Button("Cover wählen …") { model.chooseCover() }
+                        Button(appLanguage.text("Cover wählen …")) { model.chooseCover() }
                         if draft.book.cover != nil {
-                            Button("Cover entfernen") { draft.book.cover = nil }
+                            Button(appLanguage.text("Cover entfernen")) { draft.book.cover = nil }
                                 .buttonStyle(.borderless)
                         }
                     }
                 }
             }
-            Section("Metadaten") {
-                TextField("Titel", text: $draft.book.metadata.title)
-                TextField("Autor", text: $draft.book.metadata.author)
-                TextField("Sprecher", text: $draft.book.metadata.narrator, prompt: Text(draft.voice.narratorName))
-                TextField("Genre", text: $draft.book.metadata.genre)
-                TextField("Reihe", text: $draft.book.metadata.series)
-                TextField("Band", text: $draft.book.metadata.volume)
-                TextField("Jahr", text: $draft.book.metadata.year)
-                TextField("Verlag", text: $draft.book.metadata.publisher)
+            Section(appLanguage.text("Metadaten")) {
+                TextField(appLanguage.text("Titel"), text: $draft.book.metadata.title)
+                TextField(appLanguage.text("Autor"), text: $draft.book.metadata.author)
+                TextField(appLanguage.text("Sprecher"), text: $draft.book.metadata.narrator, prompt: Text(draft.voice.narratorName))
+                TextField(appLanguage.text("Genre"), text: $draft.book.metadata.genre)
+                TextField(appLanguage.text("Reihe"), text: $draft.book.metadata.series)
+                TextField(appLanguage.text("Band"), text: $draft.book.metadata.volume)
+                TextField(appLanguage.text("Jahr"), text: $draft.book.metadata.year)
+                TextField(appLanguage.text("Verlag"), text: $draft.book.metadata.publisher)
             }
-            Section("Beschreibung") {
-                TextField("Beschreibung", text: $draft.book.metadata.summary, prompt: Text("Klappentext für Apple Bücher"),
+            Section(appLanguage.text("Beschreibung")) {
+                TextField(appLanguage.text("Beschreibung"), text: $draft.book.metadata.summary, prompt: Text(appLanguage.text("Klappentext für Apple Bücher")),
                           axis: .vertical)
                     .labelsHidden()
                     .lineLimit(3...8)
             }
-            if !draft.book.importNotes.isEmpty {
-                Section("Dateiimport") {
-                    ForEach(draft.book.importNotes, id: \.self) { note in
+            let notes = draft.book.localizedImportNotes(in: appLanguage)
+            if !notes.isEmpty {
+                Section(appLanguage.text("Dateiimport")) {
+                    ForEach(notes, id: \.self) { note in
                         Text(note).foregroundStyle(.secondary)
                     }
                 }
@@ -220,39 +223,41 @@ struct StudioInspector: View {
 
     private var defaults: some View {
         Section {
-            Button("Als Standard für neue Bücher sichern") { model.saveVoiceAsDefault() }
-                .help("Profil, Stimme, Sprechstil, erweiterte Einstellungen und Pausen für künftig geöffnete Bücher übernehmen")
+            Button(appLanguage.text("Als Standard für neue Bücher sichern")) { model.saveVoiceAsDefault() }
+                .help(appLanguage.text("Profil, Stimme, Sprechstil, erweiterte Einstellungen und Pausen für künftig geöffnete Bücher übernehmen"))
         }
     }
 
     private var exportActions: some View {
-        Section("Hörbuch") {
-            LabeledContent("Kapitel", value: "\(draft.book.chapters.filter(\.included).count) von \(draft.book.chapters.count)")
-            LabeledContent("Hördauer", value: Formatting.duration(Formatting.listeningTime(
-                forBytes: draft.book.chapters.filter(\.included).reduce(0) { $0 + $1.text.utf8.count }), approximate: true))
-            LabeledContent("Format", value: "M4B · AAC Mono · \(AppPreferences.bitrate / 1_000) kbit/s")
+        Section(appLanguage.text("Hörbuch")) {
+            LabeledContent(appLanguage.text("Kapitel"), value: appLanguage.text("%lld von %lld",
+                draft.book.chapters.filter(\.included).count, draft.book.chapters.count))
+            LabeledContent(appLanguage.text("Hördauer"), value: Formatting.duration(Formatting.listeningTime(
+                forBytes: draft.book.chapters.filter(\.included).reduce(0) { $0 + $1.text.utf8.count }),
+                approximate: true, language: appLanguage))
+            LabeledContent(appLanguage.text("Format"), value: appLanguage.text("M4B · AAC Mono · %lld kbit/s", AppPreferences.bitrate / 1_000))
             Button {
                 model.exportToBooks()
             } label: {
-                Label("Zu Apple Bücher exportieren", systemImage: "books.vertical")
+                Label(appLanguage.text("Zu Apple Bücher exportieren"), systemImage: "books.vertical")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(!model.canExport || !model.hasBooksApp)
-            .help("Erzeugt das Hörbuch im Exportordner und übergibt es an Apple Bücher (⌥⇧⌘E)")
+            .help(appLanguage.text("Erzeugt das Hörbuch im Exportordner und übergibt es an Apple Bücher (⌥⇧⌘E)"))
             Button {
                 model.chooseExport()
             } label: {
-                Label("Als M4B-Datei sichern …", systemImage: "square.and.arrow.down")
+                Label(appLanguage.text("Als M4B-Datei sichern …"), systemImage: "square.and.arrow.down")
                     .frame(maxWidth: .infinity)
             }
             .controlSize(.large)
             .disabled(!model.canExport)
-            .help("Speicherort selbst wählen (⇧⌘E)")
-            Toggle("Gesicherte Dateien zu Apple Bücher hinzufügen", isOn: $addToBooks)
+            .help(appLanguage.text("Speicherort selbst wählen (⇧⌘E)"))
+            Toggle(appLanguage.text("Gesicherte Dateien zu Apple Bücher hinzufügen"), isOn: $addToBooks)
                 .disabled(!model.hasBooksApp)
-            if let message = draft.voice.validationMessage {
+            if let message = draft.voice.validationMessage(in: appLanguage) {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)
@@ -261,9 +266,9 @@ struct StudioInspector: View {
     }
 
     private var pauses: some View {
-        Section("Pausen im Hörbuch") {
-            adjustment("Zwischen Kapiteln", value: $draft.output.chapterPause, in: 0...3, step: 0.05, seconds: true)
-            adjustment("Zwischen Abschnitten", value: $draft.output.segmentPause, in: 0...1, step: 0.01, seconds: true)
+        Section(appLanguage.text("Pausen im Hörbuch")) {
+            adjustment(appLanguage.text("Zwischen Kapiteln"), value: $draft.output.chapterPause, in: 0...3, step: 0.05, seconds: true)
+            adjustment(appLanguage.text("Zwischen Abschnitten"), value: $draft.output.segmentPause, in: 0...1, step: 0.01, seconds: true)
         }
     }
 
@@ -273,7 +278,8 @@ struct StudioInspector: View {
             HStack {
                 Text(label)
                 Spacer()
-                Text(Formatting.decimal(value.wrappedValue) + (seconds ? " s" : ""))
+                let number = Formatting.decimal(value.wrappedValue, language: appLanguage)
+                Text(seconds ? appLanguage.text("%@ s", number) : number)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -285,36 +291,38 @@ struct StudioInspector: View {
 }
 
 struct PreparationControls: View {
+    @Environment(\.appLanguage) private var appLanguage
     @Binding var listening: ListeningProject
 
     var body: some View {
-        Picker("Aufbereitung mit", selection: $listening.provider) {
-            ForEach(PreparationProvider.allCases) { provider in Text(provider.label).tag(provider) }
+        Picker(appLanguage.text("Aufbereitung mit"), selection: $listening.provider) {
+            ForEach(PreparationProvider.allCases) { provider in Text(provider.label(in: appLanguage)).tag(provider) }
         }
-        Toggle("Sprechtext bearbeiten", isOn: $listening.options.reviseText)
-        Picker("Regiehinweise", selection: $listening.options.directions) {
-            ForEach(DirectionPolicy.allCases) { policy in Text(policy.label).tag(policy) }
+        Toggle(appLanguage.text("Sprechtext bearbeiten"), isOn: $listening.options.reviseText)
+        Picker(appLanguage.text("Regiehinweise"), selection: $listening.options.directions) {
+            ForEach(DirectionPolicy.allCases) { policy in Text(policy.label(in: appLanguage)).tag(policy) }
         }
     }
 }
 
 extension ListeningProject {
-    var settingsSummary: String {
-        let source = provider == .local ? "Lokal" : provider.label
-        let wording = options.reviseText ? "Sprechtext" : "Originaltext"
+    func settingsSummary(in language: AppLanguage) -> String {
+        let source = provider == .local ? language.text("Lokal") : provider.label(in: language)
+        let wording = language.text(options.reviseText ? "Sprechtext" : "Originaltext")
         let direction: String
         switch options.directions {
-        case .off: direction = "Regie aus"
-        case .whenHelpful: direction = "Regie bei Bedarf"
-        case .everySection: direction = "Regie für jeden Abschnitt"
+        case .off: direction = language.text("Regie aus")
+        case .whenHelpful: direction = language.text("Regie bei Bedarf")
+        case .everySection: direction = language.text("Regie für jeden Abschnitt")
         }
         return "\(source) · \(wording) · \(direction)"
     }
 
-    var cloudDisclosure: String? {
+    func cloudDisclosure(in language: AppLanguage) -> String? {
         guard provider != .local, options.isEnabled else { return nil }
+        let label = provider.label(in: language)
         return options.reviseText
-            ? "\(provider.label) erhält Abschnittstext, Kapiteltitel und kurze Nachbarpassagen, für Bildbeschreibungen auch die jeweilige Grafik."
-            : "\(provider.label) erhält Abschnittstext, Kapiteltitel und kurze Nachbarpassagen für die Regie."
+            ? language.text("%@ erhält Abschnittstext, Kapiteltitel und kurze Nachbarpassagen, für Bildbeschreibungen auch die jeweilige Grafik.", label)
+            : language.text("%@ erhält Abschnittstext, Kapiteltitel und kurze Nachbarpassagen für die Regie.", label)
     }
 }

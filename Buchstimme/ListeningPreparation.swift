@@ -4,10 +4,12 @@ enum ListeningMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case original, adapted
     var id: Self { self }
 
-    var label: String {
+    var label: String { label(in: .current) }
+
+    func label(in language: AppLanguage) -> String {
         switch self {
-        case .original: "Originalgetreu"
-        case .adapted: "Fürs Hören aufbereiten"
+        case .original: language.text("Originalgetreu")
+        case .adapted: language.text("Fürs Hören aufbereiten")
         }
     }
 }
@@ -16,9 +18,11 @@ enum PreparationProvider: String, CaseIterable, Identifiable, Codable, Sendable 
     case local, openAI, anthropic
     var id: Self { self }
 
-    var label: String {
+    var label: String { label(in: .current) }
+
+    func label(in language: AppLanguage) -> String {
         switch self {
-        case .local: "MLX auf diesem Mac"
+        case .local: language.text("MLX auf diesem Mac")
         case .openAI: "OpenAI"
         case .anthropic: "Anthropic"
         }
@@ -45,11 +49,13 @@ enum DirectionPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
     case off, whenHelpful, everySection
     var id: Self { self }
 
-    var label: String {
+    var label: String { label(in: .current) }
+
+    func label(in language: AppLanguage) -> String {
         switch self {
-        case .off: "Aus"
-        case .whenHelpful: "Bei Bedarf"
-        case .everySection: "Für jeden Abschnitt"
+        case .off: language.text("Aus")
+        case .whenHelpful: language.text("Bei Bedarf")
+        case .everySection: language.text("Für jeden Abschnitt")
         }
     }
 }
@@ -147,6 +153,26 @@ struct ListeningEdit: Codable, Equatable, Sendable {
     let direction: String
     let note: String
 
+    func localizedNote(in language: AppLanguage) -> String {
+        let fallback = "Kein verwertbarer Modellvorschlag. "
+        if note.hasPrefix(fallback) {
+            let caption = String(note.dropFirst(fallback.count))
+            return language.text("Kein verwertbarer Modellvorschlag. %@", Self.localizedBuiltInNote(caption, in: language))
+        }
+        return Self.localizedBuiltInNote(note, in: language)
+    }
+
+    private static func localizedBuiltInNote(_ note: String, in language: AppLanguage) -> String {
+        switch note {
+        case "Regiehinweis ergänzt.", "Seitenverweise entfernt.",
+             "Wiederholte Überschrift ausgelassen.", "Wiederholten Teil der Kapitelüberschrift ausgelassen.",
+             "Bildunterschrift verwendet.", "Abbildungsbezeichnung verwendet.", "Keine Bildunterschrift vorhanden.":
+            language.text(note)
+        default:
+            note
+        }
+    }
+
     func changes(_ section: PreparationSection) -> Bool {
         text != section.originalText || !direction.isEmpty
     }
@@ -173,14 +199,14 @@ struct ListeningEdit: Codable, Equatable, Sendable {
               !prepared.text.contains("\0"), !prepared.direction.contains("\0"),
               !prepared.text.isEmpty || section.allowsOmission,
               visualDescription || section.allowsOmission || prepared.text.count >= section.text.count / 2 else {
-            throw InvalidPreparation(message: "Der Vorschlag weicht zu stark vom Abschnitt ab.")
+            throw InvalidPreparation(message: L10n.text("Der Vorschlag weicht zu stark vom Abschnitt ab."))
         }
         if !visualDescription && !section.isContents && !prepared.text.isEmpty &&
             Self.quantities(in: section.text) != Self.quantities(in: prepared.text) {
-            throw InvalidPreparation(message: "Der Vorschlag ändert Zahlen im Abschnitt.")
+            throw InvalidPreparation(message: L10n.text("Der Vorschlag ändert Zahlen im Abschnitt."))
         }
         if options.directions == .everySection && !prepared.text.isEmpty && prepared.direction.isEmpty {
-            throw InvalidPreparation(message: "Das Textmodell hat keinen Regiehinweis für den Abschnitt geliefert.")
+            throw InvalidPreparation(message: L10n.text("Das Textmodell hat keinen Regiehinweis für den Abschnitt geliefert."))
         }
         return prepared
     }

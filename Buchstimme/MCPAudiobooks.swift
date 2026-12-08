@@ -111,11 +111,16 @@ final class MCPAudiobooks {
 
     private func updateNarration(_ id: UUID, progress: NarrationProgress) {
         guard jobs[id]?.status == .running else { return }
-        switch progress {
-        case .preparing(let message, let fraction):
+        func updatePreparation(_ message: String, fraction: Double?) {
             jobs[id]?.phase = .preparing
             jobs[id]?.progress = fraction.flatMap { $0.isFinite ? max(0, min($0, 1)) : nil }
             jobs[id]?.message = message
+        }
+        switch progress {
+        case .loading(let model, let fraction):
+            updatePreparation("\(model.label(in: .german)) laden …", fraction: fraction)
+        case .preparing(let message, let fraction):
+            updatePreparation(message, fraction: fraction)
         case .speaking(let speech):
             jobs[id]?.phase = .synthesizing
             jobs[id]?.progress = Double(speech.finished) / Double(speech.total)

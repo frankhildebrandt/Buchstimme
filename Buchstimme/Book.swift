@@ -35,6 +35,38 @@ struct Book: Codable, Sendable {
     var sourceName: String
     var format: Format
     var importNotes: [String] = []
+
+    func localizedImportNotes(in language: AppLanguage) -> [String] {
+        // Import notices are stored in older projects and returned by MCP in their original form.
+        importNotes.map { note in
+            if note == "Texterkennung auf 1 Seite." { return language.text("Texterkennung auf 1 Seite.") }
+            if let match = note.wholeMatch(of: #/Texterkennung auf ([0-9]+) Seiten\./#), let count = Int(match.1) {
+                return language.text("Texterkennung auf %lld Seiten.", count)
+            }
+            if note == "1 Seite ohne lesbaren Text." { return language.text("1 Seite ohne lesbaren Text.") }
+            if let match = note.wholeMatch(of: #/([0-9]+) Seiten ohne lesbaren Text\./#), let count = Int(match.1) {
+                return language.text("%lld Seiten ohne lesbaren Text.", count)
+            }
+            if note == "Bei einer Abbildung wurden die Bilddaten wegen der Speichergrenze für PDF-Abbildungen ausgelassen." {
+                return language.text("Bei einer Abbildung wurden die Bilddaten wegen der Speichergrenze für PDF-Abbildungen ausgelassen.")
+            }
+            if let match = note.wholeMatch(of: #/Bei ([0-9]+) Abbildungen wurden die Bilddaten wegen der Speichergrenze für PDF-Abbildungen ausgelassen\./#),
+               let count = Int(match.1) {
+                return language.text("Bei %lld Abbildungen wurden die Bilddaten wegen der Speichergrenze für PDF-Abbildungen ausgelassen.", count)
+            }
+            if let match = note.wholeMatch(of: #/([0-9]+) EPUB-Abschnitte konnten nicht gelesen werden\./#), let count = Int(match.1) {
+                return count == 1 ? language.text("1 EPUB-Abschnitt konnte nicht gelesen werden.")
+                    : language.text("%lld EPUB-Abschnitte konnten nicht gelesen werden.", count)
+            }
+            switch note {
+            case "Die PDF-Datei wurde in Seitenbereiche aufgeteilt.",
+                 "Einige Abbildungen wurden wegen des Bildlimits nur mit vorhandener Beschreibung importiert.":
+                return language.text(note)
+            default:
+                return note
+            }
+        }
+    }
 }
 
 struct BookMetadata: Codable, Sendable {
@@ -67,6 +99,8 @@ struct BookFigure: Codable, Sendable {
 
     var marker: String { "⟦Abbildung \(number)⟧" }
     var label: String { "Abbildung \(number)" }
+
+    func label(in language: AppLanguage) -> String { language.text("Abbildung %lld", number) }
 
     init(number: Int, caption: String, jpeg: Data?) {
         self.number = number
@@ -152,19 +186,21 @@ enum VoiceLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
     case auto, de, en, fr, it, es, pt, zh, ja, ko, ru
     var id: Self { self }
 
-    var label: String {
+    var label: String { label(in: .current) }
+
+    func label(in language: AppLanguage) -> String {
         switch self {
-        case .auto: "Automatisch"
-        case .de: "Deutsch"
-        case .en: "Englisch"
-        case .fr: "Französisch"
-        case .it: "Italienisch"
-        case .es: "Spanisch"
-        case .pt: "Portugiesisch"
-        case .zh: "Chinesisch"
-        case .ja: "Japanisch"
-        case .ko: "Koreanisch"
-        case .ru: "Russisch"
+        case .auto: language.text("Automatisch")
+        case .de: language.text("Deutsch")
+        case .en: language.text("Englisch")
+        case .fr: language.text("Französisch")
+        case .it: language.text("Italienisch")
+        case .es: language.text("Spanisch")
+        case .pt: language.text("Portugiesisch")
+        case .zh: language.text("Chinesisch")
+        case .ja: language.text("Japanisch")
+        case .ko: language.text("Koreanisch")
+        case .ru: language.text("Russisch")
         }
     }
 
@@ -216,13 +252,15 @@ enum VoiceModel: String, CaseIterable, Identifiable, Codable, Sendable {
     case custom, customBF16, compact, design, clone
     var id: Self { self }
 
-    var label: String {
+    var label: String { label(in: .current) }
+
+    func label(in language: AppLanguage) -> String {
         switch self {
-        case .custom: "Sprecherstimme"
-        case .customBF16: "Sprecherstimme (BF16)"
-        case .compact: "Sprecherstimme kompakt"
-        case .design: "Stimme entwerfen"
-        case .clone: "Referenzstimme"
+        case .custom: language.text("Sprecherstimme")
+        case .customBF16: language.text("Sprecherstimme (BF16)")
+        case .compact: language.text("Sprecherstimme kompakt")
+        case .design: language.text("Stimme entwerfen")
+        case .clone: language.text("Referenzstimme")
         }
     }
 
@@ -277,12 +315,14 @@ struct VoiceSettings: Codable, Equatable, Sendable {
         return style.isEmpty ? speaker : "\(speaker), \(style)"
     }
 
-    var validationMessage: String? {
+    var validationMessage: String? { validationMessage(in: .current) }
+
+    func validationMessage(in language: AppLanguage) -> String? {
         switch model {
         case .design where design.trimmed.isEmpty:
-            "Beschreibe die gewünschte Stimme."
+            language.text("Beschreibe die gewünschte Stimme.")
         case .clone where reference == nil || referenceText.trimmed.isEmpty:
-            "Wähle eine Stimmprobe und trage ihren Wortlaut ein."
+            language.text("Wähle eine Stimmprobe und trage ihren Wortlaut ein.")
         default:
             nil
         }
@@ -296,10 +336,12 @@ struct ReferenceAudio: Codable, Equatable, Sendable {
 
 enum StudioError: LocalizedError {
     case message(String)
+    case localized(String)
 
     var errorDescription: String? {
         switch self {
         case .message(let description): description
+        case .localized(let key): L10n.text(key)
         }
     }
 }

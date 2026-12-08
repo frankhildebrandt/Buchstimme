@@ -1,10 +1,12 @@
 import SwiftUI
 
 struct PreparationSettingsView: View {
+    @Environment(\.appLanguage) private var appLanguage
     var body: some View {
         Form {
             Section {
-                Text("Für „Fürs Hören aufbereiten“ kannst du statt des lokalen Modells OpenAI oder Anthropic verwenden. Die Schlüssel liegen im macOS-Schlüsselbund.")
+                Text(appLanguage.text("Für „%@“ kannst du statt des lokalen Modells OpenAI oder Anthropic verwenden. Die Schlüssel liegen im macOS-Schlüsselbund.",
+                                      ListeningMode.adapted.label(in: appLanguage)))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -17,6 +19,7 @@ struct PreparationSettingsView: View {
 }
 
 private struct ProviderCredentials: View {
+    @Environment(\.appLanguage) private var appLanguage
     let provider: PreparationProvider
     @AppStorage private var preferredModel: String
     @State private var key = ""
@@ -31,21 +34,21 @@ private struct ProviderCredentials: View {
     }
 
     var body: some View {
-        Section(provider.label) {
-            TextField("Modell", text: $preferredModel, prompt: Text(provider.defaultModel))
-            SecureField(stored ? "Neuer API-Schlüssel" : "API-Schlüssel", text: $key)
+        Section(provider.label(in: appLanguage)) {
+            TextField(appLanguage.text("Modell"), text: $preferredModel, prompt: Text(provider.defaultModel))
+            SecureField(appLanguage.text(stored ? "Neuer API-Schlüssel" : "API-Schlüssel"), text: $key)
                 .onSubmit(save)
             HStack {
                 if stored {
-                    Label("Im Schlüsselbund gespeichert", systemImage: "lock")
+                    Label(appLanguage.text("Im Schlüsselbund gespeichert"), systemImage: "lock")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if stored {
-                    Button("Entfernen", role: .destructive, action: remove)
+                    Button(appLanguage.text("Entfernen"), role: .destructive, action: remove)
                 }
-                Button("Schlüssel sichern", action: save)
+                Button(appLanguage.text("Schlüssel sichern"), action: save)
                     .disabled(key.trimmed.isEmpty)
             }
             if let error {

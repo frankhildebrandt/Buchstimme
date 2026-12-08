@@ -52,7 +52,7 @@ enum EPUBImport {
             chapters.append(contentsOf: split(content, using: entries, heading: heading, after: chapters.count))
         }
         guard !chapters.isEmpty else {
-            throw StudioError.message("In diesem EPUB wurde kein vorlesbarer Text gefunden.")
+            throw StudioError.localized("In diesem EPUB wurde kein vorlesbarer Text gefunden.")
         }
         let meta = package.rootElement()?.element("metadata")
         let extra = meta?.elements("meta") ?? []
@@ -80,7 +80,7 @@ enum EPUBImport {
             ($0 as? XMLElement)?.attribute("full-path")
         }
         guard let root = roots.first, let packageLink = resolve(root, in: "") else {
-            throw StudioError.message("Das EPUB enthält kein lesbares Inhaltsverzeichnis des Pakets.")
+            throw StudioError.localized("Das EPUB enthält kein lesbares Inhaltsverzeichnis des Pakets.")
         }
         return (source, packageLink.path, try source.xml(packageLink.path))
     }
@@ -112,7 +112,7 @@ enum EPUBImport {
     }
 
     private static func checkProtection(_ source: EPUBSource) throws {
-        let message = StudioError.message("Dieses EPUB enthält geschützte Inhalte. Wähle ein EPUB, dessen Text als Datei lesbar ist.")
+        let message = StudioError.localized("Dieses EPUB enthält geschützte Inhalte. Wähle ein EPUB, dessen Text als Datei lesbar ist.")
         if source.contains("META-INF/sinf.xml") || source.contains("META-INF/rights.xml") { throw message }
         guard source.contains("META-INF/encryption.xml") else { return }
         let encryption = try source.xml("META-INF/encryption.xml")
@@ -292,7 +292,7 @@ private enum EPUBSource {
 
     func data(_ path: String) throws -> Data {
         let limit = 32 * 1_024 * 1_024
-        let error = StudioError.message("Eine benötigte EPUB-Ressource fehlt oder ist zu groß.")
+        let error = StudioError.localized("Eine benötigte EPUB-Ressource fehlt oder ist zu groß.")
         switch self {
         case .archive(let archive):
             guard let entry = archive[path], entry.type == .file, entry.uncompressedSize <= limit else { throw error }
@@ -301,7 +301,7 @@ private enum EPUBSource {
                 guard chunk.count <= limit - bytes.count else { throw error }
                 bytes.append(chunk)
             }
-            guard checksum == entry.checksum else { throw StudioError.message("Das EPUB-Archiv enthält beschädigte Daten.") }
+            guard checksum == entry.checksum else { throw StudioError.localized("Das EPUB-Archiv enthält beschädigte Daten.") }
             return bytes
         case .directory(let root):
             guard let file = Self.file(path, inside: root),
