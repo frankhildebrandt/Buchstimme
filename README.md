@@ -1,4 +1,4 @@
-<img src="Buchstimme/Assets.xcassets/AppIcon.appiconset/Icon-128.png" width="72" height="72" alt="">
+<img src="Buchstimme/Resources/Assets.xcassets/AppIcon.appiconset/Icon-128.png" width="72" height="72" alt="">
 
 # Buchstimme
 
@@ -30,7 +30,7 @@ Für eine angepasste Hörfassung kann Buchstimme den Text vor dem Einsprechen au
 
 - Das [Handbuch](docs/bedienung.md) beschreibt Stimmprofile, Exporteinstellungen und Tastenkürzel.
 - Mit dem [lokalen MCP-Server](docs/bedienung.md#lokaler-mcp-server) kannst du Dokumente aus einem MCP-Client prüfen und Hörbücher exportieren.
-- Wenn du einen Fehler melden oder eine Änderung beitragen möchtest, findest du den Testaufruf und Hinweise für Pull Requests in [contribute.md](contribute.md).
+- Wenn du einen Fehler melden oder eine Änderung beitragen möchtest, findest du den Testaufruf und Hinweise für Pull Requests in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Lizenz
 
