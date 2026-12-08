@@ -1,104 +1,9 @@
 import AVFoundation
-import CryptoKit
 import Foundation
 import HuggingFace
 import MLX
 import MLXAudioCore
 import MLXAudioTTS
-import NaturalLanguage
-
-struct SpeechProgress: Sendable {
-    var chapter: String
-    var chapterID: UUID?
-    var chapterNumber = 1
-    var chapterCount = 1
-    /// Counts are per chapter when future chapters are still being prepared.
-    var countsCurrentChapter = false
-    var finished: Int
-    var total: Int
-    /// Work units for the ETA. Pipelined runs weight each chapter by its source text size.
-    var pendingDone = 0
-    var pendingTotal = 0
-    /// Spoken audio and the time the model needed for it during this run.
-    var audioSeconds = 0.0
-    var synthesisSeconds = 0.0
-
-    var fractionCompleted: Double {
-        if countsCurrentChapter && pendingTotal > 0 { return Double(pendingDone) / Double(pendingTotal) }
-        return total > 0 ? Double(finished) / Double(total) : 0
-    }
-
-    var realtimeFactor: Double? {
-        synthesisSeconds > 5 && audioSeconds > 0 ? audioSeconds / synthesisSeconds : nil
-    }
-}
-
-struct RenderSummary: Sendable {
-    let url: URL
-    let duration: TimeInterval
-    let chapters: Int
-}
-
-enum NarrationProgress: Sendable {
-    case loading(VoiceModel, Double?)
-    case preparing(String, Double?)
-    case speaking(SpeechProgress)
-    case exporting
-}
-
-enum Segmentation {
-    static func parts(_ text: String, language: VoiceLanguage, limit: Int = 390) -> [String] {
-        let clean = text.narrationText
-        guard !clean.isEmpty else { return [] }
-        let tokenizer = NLTokenizer(unit: .sentence)
-        tokenizer.string = clean
-        if language != .auto { tokenizer.setLanguage(NLLanguage(rawValue: language.rawValue)) }
-
-        var combined: [String] = []
-        var current = ""
-        var cursor = clean.startIndex
-        func incorporate(_ sentence: String) {
-            for fragment in fragments(sentence, limit: limit) {
-                if current.isEmpty {
-                    current = fragment
-                } else if current.count + fragment.count + 1 <= limit {
-                    current += " " + fragment
-                } else {
-                    combined.append(current)
-                    current = fragment
-                }
-            }
-        }
-        tokenizer.enumerateTokens(in: clean.startIndex..<clean.endIndex) { range, _ in
-            incorporate(String(clean[cursor..<range.upperBound]))
-            cursor = range.upperBound
-            return true
-        }
-        if cursor < clean.endIndex { incorporate(String(clean[cursor...])) }
-        if !current.isEmpty { combined.append(current) }
-        return combined
-    }
-
-    private static func fragments(_ text: String, limit: Int) -> [String] {
-        var remaining = text.trimmed[...]
-        var parts: [String] = []
-        while !remaining.isEmpty {
-            let end = remaining.index(remaining.startIndex, offsetBy: limit, limitedBy: remaining.endIndex) ?? remaining.endIndex
-            let prefix = remaining[..<end]
-            if end == remaining.endIndex {
-                parts.append(String(prefix).trimmed)
-                break
-            }
-            let split = prefix.lastIndex(where: \.isWhitespace).flatMap { index in
-                prefix.distance(from: prefix.startIndex, to: index) > limit / 2 ? index : nil
-            } ?? end
-            let part = String(remaining[..<split]).trimmed
-            if !part.isEmpty { parts.append(part) }
-            remaining = remaining[split...].drop(while: \.isWhitespace)
-        }
-        return parts
-    }
-}
 
 actor VoiceEngine {
     typealias PrepareChapter = @Sendable (Chapter) async throws -> [SpeechExcerpt]
@@ -449,56 +354,6 @@ actor VoiceEngine {
         }
         return bytes.sha256
     }
-}
-
-enum PCM {
-    static func isReadable(at url: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path), let file = try? AVAudioFile(forReading: url) else { return false }
-        return file.length > 0 && file.processingFormat.sampleRate == Double(AudiobookExport.sampleRate)
-            && file.processingFormat.channelCount == 1
-    }
-
-    /// Writes the trimmed waveform and returns its duration in seconds.
-    @discardableResult
-    static func save(_ samples: [Float], to url: URL) throws -> Double {
-        guard let first = samples.firstIndex(where: { abs($0) > 0.001 }),
-              let last = samples.lastIndex(where: { abs($0) > 0.001 }), last - first > 1_200,
-              samples.allSatisfy(\.isFinite) else {
-            throw StudioError.message(L10n.text("Das Modell hat für diesen Textabschnitt keine hörbare Stimme erzeugt."))
-        }
-        let start = max(0, first - 1_080)
-        let end = min(samples.count, last + 2_160)
-        let frameCount = AVAudioFrameCount(end - start)
-        let rate = Double(AudiobookExport.sampleRate)
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
-              let channel = buffer.floatChannelData?[0] else {
-            throw StudioError.message(L10n.text("Der Audioabschnitt konnte nicht gespeichert werden."))
-        }
-        buffer.frameLength = frameCount
-        samples.withUnsafeBufferPointer { input in
-            if let address = input.baseAddress { channel.update(from: address + start, count: Int(frameCount)) }
-        }
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let output = try AVAudioFile(forWriting: temp, settings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16
-        ])
-        do {
-            defer { output.close() }
-            try output.write(from: buffer)
-        }
-        if FileManager.default.fileExists(atPath: url.path) {
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
-        } else {
-            try FileManager.default.moveItem(at: temp, to: url)
-        }
-        return Double(frameCount) / rate
-    }
-}
-
-extension Data {
-    var sha256: String { SHA256.hash(data: self).map { String(format: "%02x", $0) }.joined() }
 }
 
 private extension VoiceLanguage {

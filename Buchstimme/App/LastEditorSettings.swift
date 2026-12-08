@@ -4,6 +4,8 @@ struct LastEditorSettings {
     let defaults: UserDefaults
     let projects: URL
 
+    private var store: ProjectStore { ProjectStore(root: projects) }
+
     private struct Reading: Codable, Equatable {
         var mode = ListeningMode.original
         var provider = PreparationProvider.local
@@ -31,7 +33,7 @@ struct LastEditorSettings {
                 let preparation: Listening?
             }
             for id in recents {
-                let file = projects.appendingPathComponent(id.uuidString).appendingPathComponent("Projekt.json")
+                let file = store.manifest(for: id)
                 guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
                       let previous = try? JSONDecoder().decode(PreviousProject.self, from: data), previous.id == id else { continue }
                 if needsVoice { rememberVoice(previous.voice, previous: nil, project: id) }
@@ -128,7 +130,7 @@ struct LastEditorSettings {
     private func cache(_ reference: ReferenceAudio, project: UUID, existing: ReferenceAudio?) -> ReferenceAudio? {
         if reference.file == existing?.file, let file = Self.file(reference, in: sampleDirectory),
            FileManager.default.fileExists(atPath: file.path) { return reference }
-        guard let source = Self.file(reference, in: projects.appendingPathComponent(project.uuidString)),
+        guard let source = Self.file(reference, in: store.folder(for: project)),
               let data = try? Data(contentsOf: source, options: .mappedIfSafe) else { return nil }
         let filename = "Stimmprobe-" + data.sha256 + (source.pathExtension.isEmpty ? "" : "." + source.pathExtension)
         let destination = sampleDirectory.appendingPathComponent(filename)
@@ -140,7 +142,7 @@ struct LastEditorSettings {
     }
 
     private func install(_ reference: ReferenceAudio, in id: UUID) -> Bool {
-        let directory = projects.appendingPathComponent(id.uuidString)
+        let directory = store.folder(for: id)
         guard let source = Self.file(reference, in: sampleDirectory),
               let destination = Self.file(reference, in: directory) else { return false }
         do {

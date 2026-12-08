@@ -6,36 +6,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
-struct RecentDraft: Identifiable, Codable {
-    let id: UUID
-    var title: String
-}
-
-enum InspectorTab: String, CaseIterable, Identifiable {
-    case voice = "Stimme"
-    case book = "Buch"
-    case export = "Export"
-    var id: Self { self }
-
-    func label(in language: AppLanguage) -> String { language.text(rawValue) }
-}
-
-/// Chapter states while an audiobook is being spoken.
-struct RenderState {
-    var current: UUID?
-    var finished: Set<UUID> = []
-    var preparing: UUID?
-    var preparationDetail: ((AppLanguage) -> String)?
-    var spokenFraction: Double?
-}
-
-enum PreviewSource: Equatable, Sendable {
-    case chapter(UUID)
-    case selection(UUID)
-    case original(String)
-    case suggestion(String)
-}
-
 @MainActor
 @Observable
 final class EditorModel {
@@ -51,7 +21,7 @@ final class EditorModel {
             scheduleSave()
         }
     }
-    private var lastSettings: LastEditorSettings { LastEditorSettings(defaults: defaults, projects: projects) }
+    private var lastSettings: LastEditorSettings { LastEditorSettings(defaults: defaults, projects: store.root) }
     var selectedID: UUID? {
         didSet { if selectedID != oldValue { editorSelection = nil } }
     }
@@ -72,7 +42,7 @@ final class EditorModel {
     }
     /// Set together with `errorMessage` when the alert should lead to the API settings.
     var errorNeedsPreparationSettings = false
-    private(set) var playingPreview: PreviewSource?
+    var playingPreview: PreviewSource? { player.source }
     var showInspector = true
     var showsBooksLibrary = false
     var preparationChapter: Chapter?
@@ -84,18 +54,17 @@ final class EditorModel {
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var operationID: UUID?
     @ObservationIgnored private var autosave: Task<Void, Never>?
-    @ObservationIgnored private var playbackTimer: Task<Void, Never>?
-    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private let player = PreviewPlayer()
     @ObservationIgnored private var restoreDraft = true
     @ObservationIgnored private var estimator = ProgressEstimator()
-    @ObservationIgnored private let projects: URL
+    @ObservationIgnored private let store: ProjectStore
 
     init(projects: URL = AppPreferences.projectsDirectory,
          defaults: UserDefaults = .standard, textEngine: TextPreparationEngine = TextPreparationEngine(),
          preparationBackend: @escaping (PreparationRecipe) throws -> TextPreparationEngine.Backend = TextPreparationEngine.Backend.configured(for:)) {
         self.textEngine = textEngine
         self.preparationBackend = preparationBackend
-        self.projects = projects
+        store = ProjectStore(root: projects)
         self.defaults = defaults
     }
 
@@ -189,19 +158,12 @@ final class EditorModel {
         !isBusy && draft?.listening.mode == .adapted && selectedChapter?.text.contains { !$0.isWhitespace } == true
     }
 
-    var hasBooksApp: Bool { Self.booksApp != nil }
-
-    private static var booksApp: URL? {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iBooksX")
-    }
+    var hasBooksApp: Bool { AppleBooksHandoff.isAvailable }
 
     func restore() {
         guard restoreDraft else { return }
         restoreDraft = false
-        if let stored = defaults.data(forKey: "recentProjects"),
-           let decoded = try? JSONDecoder().decode([RecentDraft].self, from: stored) {
-            recents = decoded
-        }
+        if let stored = ProjectStore.recents(in: defaults) { recents = stored }
         lastSettings.migratePreviousInstallation(from: recents.map(\.id))
         guard AppPreferences.shouldRestoreLastProject(in: defaults), draft == nil, operation == nil, let recent = recents.first else { return }
         reopen(recent)
@@ -262,11 +224,7 @@ final class EditorModel {
     func reopen(_ recent: RecentDraft) {
         guard !isBusy, draft?.id != recent.id else { return }
         do {
-            let url = workspace(recent.id).appendingPathComponent("Projekt.json")
-            let decoder = JSONDecoder()
-            decoder.userInfo[BookFigure.directoryKey] = url.deletingLastPathComponent().appendingPathComponent("Abbildungen")
-            var decoded = try decoder.decode(Draft.self, from: Data(contentsOf: url))
-            decoded.recoverUnassignedReviews()
+            let decoded = try store.load(recent.id)
             guard saveNow() else { return }
             stopPlayback()
             preparationChapter = nil
@@ -293,10 +251,9 @@ final class EditorModel {
     func deleteProject(_ id: UUID) {
         guard !isBusy, draft?.id != id else { return }
         do {
-            let folder = workspace(id)
-            if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+            try store.delete(id)
             recents.removeAll { $0.id == id }
-            defaults.set(try JSONEncoder().encode(recents), forKey: "recentProjects")
+            try ProjectStore.storeRecents(recents, in: defaults)
         } catch {
             errorMessage = L10n.text("Das Projekt konnte nicht gelöscht werden. %@", error.localizedDescription)
         }
@@ -578,7 +535,9 @@ final class EditorModel {
                     clips = try await self.engine.preview(draft, selectedText: text, workspace: directory, update: update)
                 }
                 try Task.checkCancellation()
-                try self.play(clips, source: source)
+                try self.player.play(clips, source: source) { [weak self] error in
+                    self?.errorMessage = error.localizedDescription
+                }
             } catch {
                 self.report(error, cancellation: "Hörprobe unterbrochen.")
             }
@@ -651,19 +610,7 @@ final class EditorModel {
     }
 
     func handOffToBooks(_ url: URL, activate: Bool = true) async throws {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw StudioError.localized("Die exportierte Datei befindet sich nicht mehr an diesem Ort.")
-        }
-        guard let books = Self.booksApp else {
-            throw StudioError.localized("Apple Bücher konnte auf diesem Mac nicht gefunden werden.")
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = activate
-        do {
-            _ = try await NSWorkspace.shared.open([url], withApplicationAt: books, configuration: configuration)
-        } catch {
-            throw StudioError.message(L10n.text("Apple Bücher konnte das Hörbuch nicht übernehmen. %@", error.localizedDescription))
-        }
+        try await AppleBooksHandoff.open(url, activate: activate)
     }
 
     @discardableResult
@@ -672,16 +619,10 @@ final class EditorModel {
         autosave = nil
         guard let draft else { return true }
         do {
-            let directory = workspace(draft.id)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.userInfo[BookFigure.directoryKey] = directory.appendingPathComponent("Abbildungen")
-            let bytes = try encoder.encode(draft)
-            try bytes.write(to: directory.appendingPathComponent("Projekt.json"), options: .atomic)
-            let recent = RecentDraft(id: draft.id, title: draft.book.metadata.title)
+            try store.save(draft)
             recents.removeAll { $0.id == draft.id }
-            recents.insert(recent, at: 0)
-            defaults.set(try JSONEncoder().encode(recents), forKey: "recentProjects")
+            recents.insert(RecentDraft(id: draft.id, title: draft.book.metadata.title), at: 0)
+            try ProjectStore.storeRecents(recents, in: defaults)
             return true
         } catch {
             errorMessage = L10n.text("Das Projekt konnte nicht lokal gespeichert werden. %@", error.localizedDescription)
@@ -869,7 +810,7 @@ final class EditorModel {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: result.id.uuidString, content: content, trigger: nil))
     }
 
-    private func workspace(_ id: UUID) -> URL { projects.appendingPathComponent(id.uuidString, isDirectory: true) }
+    private func workspace(_ id: UUID) -> URL { store.folder(for: id) }
 
     private func begin(_ title: String, detail: String? = nil, kind: StudioActivity.Kind = .general) -> UUID {
         let id = UUID()
@@ -899,43 +840,5 @@ final class EditorModel {
         }
     }
 
-    private func play(_ clips: [URL], source: PreviewSource) throws {
-        stopPlayback()
-        guard let first = clips.first else { throw StudioError.localized("Die Hörprobe enthält keinen Sprechtext.") }
-        try playClip(first)
-        playingPreview = source
-        playbackTimer = Task { [weak self] in
-            var remaining = clips.dropFirst().makeIterator()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-                guard let self else { return }
-                if self.player?.isPlaying != true {
-                    guard let next = remaining.next() else {
-                        self.stopPlayback()
-                        return
-                    }
-                    do { try self.playClip(next) }
-                    catch {
-                        self.errorMessage = error.localizedDescription
-                        self.stopPlayback()
-                        return
-                    }
-                }
-            }
-        }
-    }
-
-    private func playClip(_ url: URL) throws {
-        let audio = try AVAudioPlayer(contentsOf: url)
-        guard audio.play() else { throw StudioError.localized("Die Hörprobe konnte nicht abgespielt werden.") }
-        player = audio
-    }
-
-    func stopPlayback() {
-        playbackTimer?.cancel()
-        playbackTimer = nil
-        player?.stop()
-        player = nil
-        playingPreview = nil
-    }
+    func stopPlayback() { player.stop() }
 }

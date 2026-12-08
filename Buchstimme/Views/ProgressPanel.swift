@@ -1,64 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct StudioActivity {
-    enum Kind {
-        case general, importing, loading, speaking, writing, preparing
-    }
-
-    var titleKey: String
-    var loadingModel: VoiceModel?
-    var detail: ((AppLanguage) -> String)?
-    var fraction: Double?
-    var kind = Kind.general
-    /// Estimated end of the current phase.
-    var finish: Date?
-    /// Spoken audio per second of computing time.
-    var speed: Double?
-    var cancelling = false
-    var concurrentPreparation: ((AppLanguage) -> String)?
-
-    var title: String { title(in: .current) }
-
-    func title(in language: AppLanguage) -> String {
-        if let loadingModel { return language.text(titleKey, loadingModel.label(in: language)) }
-        return language.text(titleKey)
-    }
-}
-
-/// Estimates the remaining time from recent progress, so earlier, faster or slower phases do not distort it.
-struct ProgressEstimator {
-    private var phase: String?
-    private var samples: [(time: Date, value: Double)] = []
-    private var smoothed: Date?
-
-    mutating func reset() {
-        phase = nil
-        samples = []
-        smoothed = nil
-    }
-
-    mutating func finish(phase: String, done: Double, total: Double, now: Date = .now) -> Date? {
-        if phase != self.phase { reset(); self.phase = phase }
-        guard total > 0 else { return nil }
-        let value = min(1, max(0, done / total))
-        if samples.last?.value != value { samples.append((now, value)) }
-        while samples.count > 2, now.timeIntervalSince(samples[1].time) > 180 { samples.removeFirst() }
-        guard let first = samples.first, let last = samples.last else { return nil }
-        let span = last.time.timeIntervalSince(first.time)
-        guard span >= 6, last.value > first.value, value < 1 else { return value >= 1 ? now : nil }
-        let rate = (last.value - first.value) / span
-        let estimate = last.time.addingTimeInterval((1 - value) / rate)
-        if let smoothed {
-            let blended = smoothed.timeIntervalSinceReferenceDate * 0.65 + estimate.timeIntervalSinceReferenceDate * 0.35
-            self.smoothed = Date(timeIntervalSinceReferenceDate: blended)
-        } else {
-            smoothed = estimate
-        }
-        return smoothed
-    }
-}
-
 struct ActivityPanel: View {
     @Environment(\.appLanguage) private var appLanguage
     let activity: StudioActivity
@@ -178,64 +120,6 @@ private struct ActivitySymbol: View {
         .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
         .accessibilityHidden(true)
     }
-}
-
-/// Shows the progress of long tasks on the app's Dock icon.
-@MainActor
-enum DockProgress {
-    private static var view: DockProgressView?
-
-    static func show(_ fraction: Double?) {
-        let tile = NSApp.dockTile
-        guard let fraction else {
-            if view != nil {
-                tile.contentView = nil
-                view = nil
-                tile.display()
-            }
-            return
-        }
-        let current: DockProgressView
-        if let view {
-            current = view
-        } else {
-            current = DockProgressView(frame: NSRect(origin: .zero, size: tile.size))
-            tile.contentView = current
-            view = current
-        }
-        let value = min(1, max(0, fraction))
-        guard abs(current.fraction - value) >= 0.005 || value == 0 else { return }
-        current.fraction = value
-        tile.display()
-    }
-}
-
-private final class DockProgressView: NSView {
-    var fraction = 0.0
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSApp.applicationIconImage?.draw(in: bounds)
-        let track = NSRect(x: bounds.width * 0.12, y: bounds.height * 0.1, width: bounds.width * 0.76, height: bounds.height * 0.1)
-        NSColor.black.withAlphaComponent(0.55).setFill()
-        NSBezierPath(roundedRect: track, xRadius: track.height / 2, yRadius: track.height / 2).fill()
-        var bar = track.insetBy(dx: 2.5, dy: 2.5)
-        bar.size.width = max(bar.height, bar.width * fraction)
-        NSColor.controlAccentColor.setFill()
-        NSBezierPath(roundedRect: bar, xRadius: bar.height / 2, yRadius: bar.height / 2).fill()
-    }
-}
-
-struct ExportResult: Identifiable {
-    let id = UUID()
-    let url: URL
-    let title: String
-    let author: String
-    let cover: Data?
-    let duration: TimeInterval
-    let chapters: Int
-    let bytes: Int64
-    var addedToBooks: Bool
-    var booksError: String?
 }
 
 struct ExportCompletionView: View {
