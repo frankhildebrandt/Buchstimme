@@ -3,6 +3,8 @@ import Foundation
 struct RecentDraft: Identifiable, Codable {
     let id: UUID
     var title: String
+    var format: Book.Format? = nil
+    var lastOpened: Date? = nil
 }
 
 /// Keeps each project in its own folder below the projects directory: the manifest, its figures and reference audio.
@@ -38,10 +40,22 @@ struct ProjectStore: Sendable {
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
     }
 
-    /// The recently edited projects, newest first, or `nil` if none were stored or they cannot be read.
-    static func recents(in defaults: UserDefaults) -> [RecentDraft]? {
-        guard let stored = defaults.data(forKey: recentsKey) else { return nil }
-        return try? JSONDecoder().decode([RecentDraft].self, from: stored)
+    func isMissing(_ id: UUID) -> Bool {
+        do {
+            return try !manifest(for: id).checkResourceIsReachable()
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return true
+        } catch {
+            // Leave unreadable projects visible so reopening can report the reason.
+            return false
+        }
+    }
+
+    /// The recently opened projects, newest first.
+    func recents(in defaults: UserDefaults) -> [RecentDraft] {
+        guard let stored = defaults.data(forKey: Self.recentsKey),
+              let recents = try? JSONDecoder().decode([RecentDraft].self, from: stored) else { return [] }
+        return recents.filter { !isMissing($0.id) }
     }
 
     static func storeRecents(_ recents: [RecentDraft], in defaults: UserDefaults) throws {

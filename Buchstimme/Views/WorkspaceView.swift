@@ -14,7 +14,7 @@ struct WorkspaceView: View {
                 BookWorkspace(model: model, draft: draft)
                     .id(draft.wrappedValue.id)
             } else {
-                welcome
+                StartView(model: model, isFileDropTargeted: dropTargeted)
             }
             footer
         }
@@ -33,7 +33,11 @@ struct WorkspaceView: View {
                     .allowsHitTesting(false)
             }
         }
-        .toolbar { toolbar }
+        .toolbar {
+            if let draft = model.draft {
+                toolbar(for: draft)
+            }
+        }
         .sheet(isPresented: $model.showsBooksLibrary) {
             AppleBooksPicker { title in
                 model.importBook(title.url, accessThrough: title.folder)
@@ -65,8 +69,14 @@ struct WorkspaceView: View {
     }
 
     @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
+    private func toolbar(for draft: Draft) -> some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
+            Button { model.closeProject() } label: {
+                Label(appLanguage.text("Startansicht"), systemImage: "chevron.left")
+            }
+            .disabled(model.isBusy)
+            .help(appLanguage.text("Projekt schließen"))
+
             Button { model.chooseBook() } label: {
                 Label(appLanguage.text("Buch öffnen"), systemImage: "folder")
             }
@@ -85,145 +95,53 @@ struct WorkspaceView: View {
                         .disabled(recent.id == model.draft?.id)
                 }
             } label: {
-                Label(appLanguage.text("Zuletzt bearbeitet"), systemImage: "clock.arrow.circlepath")
+                Label(appLanguage.text("Letzte Projekte"), systemImage: "clock.arrow.circlepath")
             }
             .disabled(model.recents.isEmpty || model.isBusy)
-            .help(appLanguage.text("Zuletzt bearbeitete Bücher"))
+            .help(appLanguage.text("Letzte Projekte"))
         }
 
-        if let draft = model.draft {
-            ToolbarItem(placement: .primaryAction) {
-                Button { model.preview() } label: {
-                    Label(model.previewTitle(in: appLanguage),
-                          systemImage: model.isPlaying ? "stop.fill" : "play.fill")
-                }
-                .disabled(!model.canPreview && !model.isPlaying)
-                .help("\(model.previewTitle(in: appLanguage)) (⌘R)")
+        ToolbarItem(placement: .primaryAction) {
+            Button { model.preview() } label: {
+                Label(model.previewTitle(in: appLanguage),
+                      systemImage: model.isPlaying ? "stop.fill" : "play.fill")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button { model.chooseExport() } label: {
-                        Label(appLanguage.text("Als M4B-Datei sichern …"), systemImage: "square.and.arrow.down")
-                    }
-                    if draft.listening.mode == .original {
-                        Button(appLanguage.text("Aufbereiten und einsprechen …")) { model.chooseExport(preparing: true) }
-                            .disabled(!model.canPrepareAndExport)
-                    }
-                    Button { model.exportToBooks() } label: {
-                        Label(appLanguage.text("Zu Apple Bücher exportieren"), systemImage: "books.vertical")
-                    }
-                    .disabled(!model.hasBooksApp)
-                } label: {
-                    Label(appLanguage.text(draft.listening.mode == .adapted && draft.listening.options.isEnabled
-                                           ? "Hörfassung exportieren" : "Exportieren"),
-                          systemImage: "square.and.arrow.up")
-                } primaryAction: {
-                    model.chooseExport()
-                }
-                .labelStyle(.titleAndIcon)
-                .disabled(!model.canExport)
-                .help(draft.listening.mode == .adapted && draft.listening.options.isEnabled
-                      ? appLanguage.text("Mit %@ aufbereiten und als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)",
-                                         draft.listening.provider.label(in: appLanguage))
-                      : appLanguage.text("Hörbuch als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)"))
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { model.showInspector.toggle() } label: {
-                    Label(appLanguage.text("Inspektor"), systemImage: "sidebar.right")
-                }
-                .help(appLanguage.text(model.showInspector ? "Inspektor ausblenden (⌥⌘I)" : "Inspektor einblenden (⌥⌘I)"))
-            }
+            .disabled(!model.canPreview && !model.isPlaying)
+            .help("\(model.previewTitle(in: appLanguage)) (⌘R)")
         }
-    }
-
-    private var welcome: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 22) {
-                ZStack(alignment: .bottomTrailing) {
-                    RoundedRectangle(cornerRadius: 25)
-                        .fill(Color.accentColor.opacity(0.13).gradient)
-                        .frame(width: 90, height: 90)
-                    Image(systemName: "book.closed.fill")
-                        .font(.system(size: 41, weight: .medium))
-                        .foregroundStyle(.tint)
-                        .frame(width: 90, height: 90)
-                    Image(systemName: "waveform")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 33, height: 33)
-                        .background(.tint, in: RoundedRectangle(cornerRadius: 10))
-                        .offset(x: 6, y: 5)
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                Button { model.chooseExport() } label: {
+                    Label(appLanguage.text("Als M4B-Datei sichern …"), systemImage: "square.and.arrow.down")
                 }
-                .accessibilityHidden(true)
-                VStack(spacing: 6) {
-                    Text(appLanguage.text("Hörbuch erstellen"))
-                        .font(.system(size: 38, weight: .semibold, design: .serif))
-                    Text(appLanguage.text("EPUB, PDF, Markdown oder DOCX hier ablegen"))
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
+                if draft.listening.mode == .original {
+                    Button(appLanguage.text("Aufbereiten und einsprechen …")) { model.chooseExport(preparing: true) }
+                        .disabled(!model.canPrepareAndExport)
                 }
-                HStack(spacing: 10) {
-                    Button { model.showsBooksLibrary = true } label: {
-                        Label(appLanguage.text("Aus Apple Bücher …"), systemImage: "books.vertical")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .help("⇧⌘O")
-                    Button { model.chooseBook() } label: {
-                        Label(appLanguage.text("Datei öffnen …"), systemImage: "folder")
-                    }
-                    .buttonStyle(.bordered)
-                    .help("⌘O")
+                Button { model.exportToBooks() } label: {
+                    Label(appLanguage.text("Zu Apple Bücher exportieren"), systemImage: "books.vertical")
                 }
-                .controlSize(.large)
-                .disabled(model.isBusy)
+                .disabled(!model.hasBooksApp)
+            } label: {
+                Label(appLanguage.text(draft.listening.mode == .adapted && draft.listening.options.isEnabled
+                                       ? "Hörfassung exportieren" : "Exportieren"),
+                      systemImage: "square.and.arrow.up")
+            } primaryAction: {
+                model.chooseExport()
             }
-            .padding(.horizontal, 52)
-            .padding(.vertical, 34)
-            .frame(width: 470)
-            .background {
-                RoundedRectangle(cornerRadius: 23)
-                    .fill(.tint.opacity(dropTargeted ? 0.09 : 0.027))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 23)
-                    .strokeBorder(.tint.opacity(dropTargeted ? 0.85 : 0.23),
-                                  style: StrokeStyle(lineWidth: 1.2, dash: [5, 5]))
-            }
-
-            if !model.recents.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(appLanguage.text("Zuletzt bearbeitet"))
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 4)
-                    ForEach(model.recents.prefix(5)) { recent in
-                        Button { model.reopen(recent) } label: {
-                            HStack {
-                                Image(systemName: "book.closed").foregroundStyle(.tint)
-                                Text(recent.title).lineLimit(1)
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(RecentButtonStyle())
-                        .disabled(model.isBusy)
-                    }
-                }
-                .frame(width: 470)
-                .padding(.top, 22)
-            } else {
-                Text(appLanguage.text("Lokale Spracherzeugung mit MLX"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 20)
-            }
+            .labelStyle(.titleAndIcon)
+            .disabled(!model.canExport)
+            .help(draft.listening.mode == .adapted && draft.listening.options.isEnabled
+                  ? appLanguage.text("Mit %@ aufbereiten und als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)",
+                                     draft.listening.provider.label(in: appLanguage))
+                  : appLanguage.text("Hörbuch als M4B sichern (⇧⌘E) – über den Pfeil direkt zu Apple Bücher (⌥⇧⌘E)"))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor))
+        ToolbarItem(placement: .primaryAction) {
+            Button { model.showInspector.toggle() } label: {
+                Label(appLanguage.text("Inspektor"), systemImage: "sidebar.right")
+            }
+            .help(appLanguage.text(model.showInspector ? "Inspektor ausblenden (⌥⌘I)" : "Inspektor einblenden (⌥⌘I)"))
+        }
     }
 
     @ViewBuilder
@@ -266,17 +184,6 @@ struct WorkspaceView: View {
             .padding(.horizontal, 16)
             .background(.bar)
         }
-    }
-}
-
-private struct RecentButtonStyle: ButtonStyle {
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(RoundedRectangle(cornerRadius: 7)
-                .fill(Color.primary.opacity(configuration.isPressed ? 0.1 : hovering ? 0.05 : 0)))
-            .onHover { hovering = $0 }
     }
 }
 

@@ -17,6 +17,7 @@ final class EditorModel {
 
     var draft: Draft? {
         didSet {
+            if oldValue?.id != draft?.id { pendingOpenedAt = draft == nil ? nil : .now }
             lastSettings.rememberChanges(from: oldValue, to: draft)
             scheduleSave()
         }
@@ -54,6 +55,7 @@ final class EditorModel {
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var operationID: UUID?
     @ObservationIgnored private var autosave: Task<Void, Never>?
+    @ObservationIgnored private var pendingOpenedAt: Date?
     @ObservationIgnored private let player = PreviewPlayer()
     @ObservationIgnored private var restoreDraft = true
     @ObservationIgnored private var estimator = ProgressEstimator()
@@ -163,7 +165,7 @@ final class EditorModel {
     func restore() {
         guard restoreDraft else { return }
         restoreDraft = false
-        if let stored = ProjectStore.recents(in: defaults) { recents = stored }
+        recents = store.recents(in: defaults)
         lastSettings.migratePreviousInstallation(from: recents.map(\.id))
         guard AppPreferences.shouldRestoreLastProject(in: defaults), draft == nil, operation == nil, let recent = recents.first else { return }
         reopen(recent)
@@ -233,6 +235,9 @@ final class EditorModel {
             noticeText = nil
             saveNow()
         } catch {
+            if store.isMissing(recent.id) {
+                recents.removeAll { $0.id == recent.id }
+            }
             errorMessage = L10n.text("„%@“ konnte nicht geöffnet werden. %@", recent.title, error.localizedDescription)
         }
     }
@@ -620,9 +625,18 @@ final class EditorModel {
         guard let draft else { return true }
         do {
             try store.save(draft)
-            recents.removeAll { $0.id == draft.id }
-            recents.insert(RecentDraft(id: draft.id, title: draft.book.metadata.title), at: 0)
-            try ProjectStore.storeRecents(recents, in: defaults)
+            var updated = recents
+            if let index = updated.firstIndex(where: { $0.id == draft.id }), pendingOpenedAt == nil {
+                updated[index].title = draft.book.metadata.title
+                updated[index].format = draft.book.format
+            } else {
+                updated.removeAll { $0.id == draft.id }
+                updated.insert(RecentDraft(id: draft.id, title: draft.book.metadata.title,
+                                          format: draft.book.format, lastOpened: pendingOpenedAt ?? .now), at: 0)
+            }
+            try ProjectStore.storeRecents(updated, in: defaults)
+            recents = updated
+            pendingOpenedAt = nil
             return true
         } catch {
             errorMessage = L10n.text("Das Projekt konnte nicht lokal gespeichert werden. %@", error.localizedDescription)

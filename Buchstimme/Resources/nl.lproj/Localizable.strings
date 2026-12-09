@@ -161,10 +161,12 @@
 "Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut." = "Een opname van 3–30 seconden met een bijbehorende transcriptie.";
 "Eine benötigte EPUB-Ressource fehlt oder ist zu groß." = "Een vereiste EPUB-bron ontbreekt of is te groot.";
 "Einige Abbildungen wurden wegen des Bildlimits nur mit vorhandener Beschreibung importiert." = "Vanwege de afbeeldingslimiet is van sommige illustraties alleen de bestaande beschrijving geïmporteerd.";
+"Einstellungen" = "Instellingen";
 "Einstellungen öffnen" = "Instellingen openen";
 "Einstellungen …" = "Instellingen …";
 "Englisch" = "Engels";
 "Entfernen" = "Verwijder";
+"EPUB oder PDF aus deiner Mediathek" = "EPUB of PDF uit je bibliotheek";
 "EPUB, PDF, Markdown oder DOCX hier ablegen" = "Sleep hier een EPUB-, PDF-, Markdown- of DOCX-bestand naartoe";
 "EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)" = "Een EPUB-, PDF-, Markdown- of Word-document openen (⌘O)";
 "Erweiterte Einstellungen" = "Geavanceerde instellingen";
@@ -276,6 +278,7 @@
 "Lade den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien." = "Download de titel in Apple Books. Hier staan leesbare EPUB- en PDF-bestanden.";
 "Laufenden Vorgang unterbrechen" = "Onderbreek lopende bewerking";
 "Lesefassung" = "Leesmodus";
+"Letzte Projekte" = "Recente projecten";
 "Letzten Export zu Apple Bücher hinzufügen" = "Laatste export toevoegen aan Apple Books";
 "Lokal" = "Lokaal";
 "Lokale Spracherzeugung mit MLX" = "Lokale spraaksynthese met MLX";
@@ -371,6 +374,7 @@
 "Standard verwenden" = "Gebruik standaard";
 "Standard wiederherstellen" = "Herstel standaardinstellingen";
 "Standardmodell verwenden" = "Gebruik standaardmodel";
+"Startansicht" = "Startscherm";
 "Stimmbeschreibung" = "Stembeschrijving";
 "Stimme" = "Stem";
 "Stimme / Buch / Export" = "Stem / Boek / Export";

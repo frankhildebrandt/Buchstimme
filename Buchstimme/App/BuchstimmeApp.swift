@@ -70,7 +70,7 @@ private struct StudioCommands: Commands {
             Button(appLanguage.text("Aus Apple Bücher importieren …")) { model.showsBooksLibrary = true }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(model.isBusy)
-            Menu(appLanguage.text("Zuletzt bearbeitet")) {
+            Menu(appLanguage.text("Letzte Projekte")) {
                 ForEach(model.recents) { recent in
                     Button(recent.title) { model.reopen(recent) }
                         .disabled(recent.id == model.draft?.id)

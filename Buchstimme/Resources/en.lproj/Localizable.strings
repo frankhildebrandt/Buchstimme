@@ -161,10 +161,12 @@
 "Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut." = "A 3–30 second recording with a matching transcript.";
 "Eine benötigte EPUB-Ressource fehlt oder ist zu groß." = "A required EPUB resource is missing or too large.";
 "Einige Abbildungen wurden wegen des Bildlimits nur mit vorhandener Beschreibung importiert." = "Some illustrations were imported with only their existing descriptions due to the image limit.";
+"Einstellungen" = "Settings";
 "Einstellungen öffnen" = "Open Settings";
 "Einstellungen …" = "Settings …";
 "Englisch" = "English";
 "Entfernen" = "Remove";
+"EPUB oder PDF aus deiner Mediathek" = "EPUB or PDF from your library";
 "EPUB, PDF, Markdown oder DOCX hier ablegen" = "Drop an EPUB, PDF, Markdown, or DOCX file here";
 "EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)" = "Open an EPUB, PDF, Markdown, or Word document (⌘O)";
 "Erweiterte Einstellungen" = "Advanced Settings";
@@ -276,6 +278,7 @@
 "Lade den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien." = "Download the title in Apple Books. Readable EPUB and PDF files are listed here.";
 "Laufenden Vorgang unterbrechen" = "Cancel current operation";
 "Lesefassung" = "Reading mode";
+"Letzte Projekte" = "Recent Projects";
 "Letzten Export zu Apple Bücher hinzufügen" = "Add Last Export to Apple Books";
 "Lokal" = "Local";
 "Lokale Spracherzeugung mit MLX" = "On-device speech generation with MLX";
@@ -371,6 +374,7 @@
 "Standard verwenden" = "Use Default";
 "Standard wiederherstellen" = "Restore Defaults";
 "Standardmodell verwenden" = "Use Default Model";
+"Startansicht" = "Home";
 "Stimmbeschreibung" = "Voice description";
 "Stimme" = "Voice";
 "Stimme / Buch / Export" = "Voice / Book / Export";

@@ -33,6 +33,55 @@ final class EditorProjectTests: XCTestCase {
         }
     }
 
+    func testRecentProjectsTrackOpeningAndRetainLegacyEntries() throws {
+        let directory = try TextImportFixture.makeWorkspace()
+        let domain = "de.buchstimme.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: domain)
+        }
+        let store = ProjectStore(root: directory)
+        let recent = Draft(book: Book(metadata: BookMetadata(title: "Zuletzt geöffnet"), chapters: [],
+                                      sourceName: "Neu.md", format: .markdown))
+        let older = Draft(book: Book(metadata: BookMetadata(title: "Älteres Projekt"), chapters: [],
+                                     sourceName: "Alt.pdf", format: .pdf))
+        try store.save(recent)
+        try store.save(older)
+        try ProjectStore.storeRecents([
+            RecentDraft(id: UUID(), title: "Gelöschtes Projekt"),
+            RecentDraft(id: recent.id, title: recent.book.metadata.title, format: .markdown, lastOpened: .distantPast),
+            RecentDraft(id: older.id, title: older.book.metadata.title)
+        ], in: defaults)
+
+        let model = EditorModel(projects: directory, defaults: defaults)
+        model.restore()
+        XCTAssertNil(model.draft)
+        XCTAssertEqual(model.recents.map(\.id), [recent.id, older.id])
+        XCTAssertNil(model.recents.last?.lastOpened)
+        model.reopen(try XCTUnwrap(model.recents.last))
+
+        let opened = try XCTUnwrap(model.recents.first?.lastOpened)
+        XCTAssertEqual(model.recents.map(\.id), [older.id, recent.id])
+        XCTAssertEqual(model.recents.first?.format, .pdf)
+        XCTAssertEqual(model.draft?.id, older.id)
+
+        model.draft?.book.metadata.title = "Umbenannt"
+        XCTAssertTrue(model.saveNow())
+        model.closeProject()
+
+        let restarted = EditorModel(projects: directory, defaults: defaults)
+        restarted.restore()
+        XCTAssertEqual(restarted.recents.map(\.id), [older.id, recent.id])
+        XCTAssertEqual(restarted.recents.first?.title, "Umbenannt")
+        XCTAssertEqual(restarted.recents.first?.lastOpened, opened)
+
+        defaults.set(true, forKey: AppPreferences.Key.restoreLastProject)
+        let automaticallyRestored = EditorModel(projects: directory, defaults: defaults)
+        automaticallyRestored.restore()
+        XCTAssertEqual(automaticallyRestored.draft?.id, older.id)
+    }
+
     private func checkSaveFailure(transition: (EditorModel, URL) throws -> Void,
                                   afterRetry: (EditorModel) -> Void) async throws {
         let directory = try TextImportFixture.makeWorkspace()

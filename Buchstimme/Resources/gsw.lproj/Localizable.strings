@@ -161,10 +161,12 @@
 "Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut." = "E Ufnahm vo 3–30 Sekunde mit em passende Wortlaut.";
 "Eine benötigte EPUB-Ressource fehlt oder ist zu groß." = "E nötigi EPUB-Ressource fählt oder isch z gross.";
 "Einige Abbildungen wurden wegen des Bildlimits nur mit vorhandener Beschreibung importiert." = "Wäge em Bildlimit sind bi einige Abbildige nume d vorhandene Beschriibige importiert worde.";
+"Einstellungen" = "Iistellige";
 "Einstellungen öffnen" = "Iistellige ufmache";
 "Einstellungen …" = "Iistellige …";
 "Englisch" = "Änglisch";
 "Entfernen" = "Entferne";
+"EPUB oder PDF aus deiner Mediathek" = "EPUB oder PDF us dinere Bibliothek";
 "EPUB, PDF, Markdown oder DOCX hier ablegen" = "Leg da e EPUB-, PDF-, Markdown- oder DOCX-Datei ab";
 "EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)" = "Es EPUB-, PDF-, Markdown- oder Word-Dokument ufmache (⌘O)";
 "Erweiterte Einstellungen" = "Erwiitereti Iistellige";
@@ -276,6 +278,7 @@
 "Lade den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien." = "Lad de Titel in Apple Books abe. Du gsehsch da EPUB- und PDF-Dateie, wo sich läse lönd.";
 "Laufenden Vorgang unterbrechen" = "Laufende Vorgang unterbräche";
 "Lesefassung" = "Lesefassig";
+"Letzte Projekte" = "Letschti Projekt";
 "Letzten Export zu Apple Bücher hinzufügen" = "Letschte Export zu Apple Books dezue tue";
 "Lokal" = "Lokal";
 "Lokale Spracherzeugung mit MLX" = "Lokali Sprachsynthese mit MLX";
@@ -371,6 +374,7 @@
 "Standard verwenden" = "Standard bruuche";
 "Standard wiederherstellen" = "Standard wiederherstelle";
 "Standardmodell verwenden" = "Standardmodell bruuche";
+"Startansicht" = "Startaasiicht";
 "Stimmbeschreibung" = "Stimmbeschriibig";
 "Stimme" = "Stimm";
 "Stimme / Buch / Export" = "Stimm / Buech / Export";
