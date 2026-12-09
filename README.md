@@ -19,7 +19,7 @@ open build/Build/Products/Release/Buchstimme.app
 
 ## Das erste Hörbuch
 
-1. Wähle im Startfenster **Datei öffnen …** (⌘O) oder ziehe eine Datei ins Fenster. Über **Aus Apple Bücher …** (⇧⌘O) kannst du auch ein lokal lesbares EPUB oder PDF aus deiner Bibliothek wählen.
+1. Lege in der Startansicht mit **Datei öffnen …** (⌘O) oder per Drag-and-drop ein neues Projekt an. Über **Aus Apple Bücher …** (⇧⌘O) kannst du ein lokal lesbares EPUB oder PDF aus deiner Mediathek wählen. Unter **Letzte Projekte** öffnest du ein vorhandenes Projekt.
 2. Prüfe die Kapitelliste und korrigiere bei Bedarf den Text. Bei gescannten PDF-Seiten hilft die lokale Texterkennung. Im Inspektor unter **Buch** kannst du Titel, Autor und Cover ändern.
 3. Wähle unter **Stimme** ein Profil und eine Sprache. Markiere einen Absatz und drücke **⌘R** für eine Hörprobe. Beim ersten Einsatz lädt Buchstimme das gewählte Sprachmodell von Hugging Face.
 4. Wähle **Als M4B-Datei sichern …** (⇧⌘E) oder **Zu Apple Bücher exportieren** (⌥⇧⌘E). Wenn du einen Export unterbrichst, kann Buchstimme bereits gesprochene Abschnitte mit denselben Einstellungen wiederverwenden.

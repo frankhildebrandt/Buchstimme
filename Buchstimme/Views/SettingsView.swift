@@ -40,7 +40,7 @@ struct SettingsView: View {
 private struct GeneralSettings: View {
     @Environment(\.appLanguage) private var appLanguage
     @AppStorage(AppPreferences.Key.appLanguage) private var language = AppLanguage.german
-    @AppStorage(AppPreferences.Key.restoreLastProject) private var restore = true
+    @AppStorage(AppPreferences.Key.restoreLastProject) private var restore = AppPreferences.restoreLastProjectByDefault
     @AppStorage(AppPreferences.Key.notifyWhenDone) private var notify = true
 
     var body: some View {

@@ -161,10 +161,12 @@
 "Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut." = "Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut.";
 "Eine benötigte EPUB-Ressource fehlt oder ist zu groß." = "Eine benötigte EPUB-Ressource fehlt oder ist zu groß.";
 "Einige Abbildungen wurden wegen des Bildlimits nur mit vorhandener Beschreibung importiert." = "Einige Abbildungen wurden wegen des Bildlimits nur mit vorhandener Beschreibung importiert.";
+"Einstellungen" = "Einstellungen";
 "Einstellungen öffnen" = "Einstellungen öffnen";
 "Einstellungen …" = "Einstellungen …";
 "Englisch" = "Englisch";
 "Entfernen" = "Entfernen";
+"EPUB oder PDF aus deiner Mediathek" = "EPUB oder PDF aus Ihrer Mediathek";
 "EPUB, PDF, Markdown oder DOCX hier ablegen" = "EPUB, PDF, Markdown oder DOCX hier ablegen";
 "EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)" = "EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)";
 "Erweiterte Einstellungen" = "Erweiterte Einstellungen";
@@ -276,6 +278,7 @@
 "Lade den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien." = "Laden Sie den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien.";
 "Laufenden Vorgang unterbrechen" = "Laufenden Vorgang unterbrechen";
 "Lesefassung" = "Lesefassung";
+"Letzte Projekte" = "Letzte Projekte";
 "Letzten Export zu Apple Bücher hinzufügen" = "Letzten Export zu Apple Bücher hinzufügen";
 "Lokal" = "Lokal";
 "Lokale Spracherzeugung mit MLX" = "Lokale Spracherzeugung mit MLX";
@@ -371,6 +374,7 @@
 "Standard verwenden" = "Standard verwenden";
 "Standard wiederherstellen" = "Standard wiederherstellen";
 "Standardmodell verwenden" = "Standardmodell verwenden";
+"Startansicht" = "Startansicht";
 "Stimmbeschreibung" = "Stimmbeschreibung";
 "Stimme" = "Stimme";
 "Stimme / Buch / Export" = "Stimme / Buch / Export";

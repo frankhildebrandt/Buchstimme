@@ -16,12 +16,13 @@ enum AppPreferences {
         static let settingsTab = "einstellungen.bereich"
     }
 
+    static let restoreLastProjectByDefault = false
     static let bitrates = [32_000, 48_000, 64_000]
     static let projectsDirectory = URL.applicationSupportDirectory.appendingPathComponent("Buchstimme/Projekte", isDirectory: true)
 
     static func register(in defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
-            Key.restoreLastProject: true,
+            Key.restoreLastProject: restoreLastProjectByDefault,
             Key.notifyWhenDone: true,
             Key.addToBooks: false,
             Key.bitrate: 48_000
@@ -29,7 +30,7 @@ enum AppPreferences {
     }
 
     static func shouldRestoreLastProject(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: Key.restoreLastProject) as? Bool ?? true
+        defaults.object(forKey: Key.restoreLastProject) as? Bool ?? restoreLastProjectByDefault
     }
     static var addToBooks: Bool { UserDefaults.standard.bool(forKey: Key.addToBooks) }
 

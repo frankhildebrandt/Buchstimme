@@ -161,10 +161,12 @@
 "Eine Aufnahme von 3–30 Sekunden mit passendem Wortlaut." = "Una registrazione di 3–30 secondi con la relativa trascrizione.";
 "Eine benötigte EPUB-Ressource fehlt oder ist zu groß." = "Una risorsa EPUB necessaria è mancante o troppo grande.";
 "Einige Abbildungen wurden wegen des Bildlimits nur mit vorhandener Beschreibung importiert." = "Alcune illustrazioni sono state importate con la sola descrizione esistente a causa del limite di immagini.";
+"Einstellungen" = "Impostazioni";
 "Einstellungen öffnen" = "Apri impostazioni";
 "Einstellungen …" = "Impostazioni…";
 "Englisch" = "Inglese";
 "Entfernen" = "Rimuovi";
+"EPUB oder PDF aus deiner Mediathek" = "EPUB o PDF dalla tua libreria";
 "EPUB, PDF, Markdown oder DOCX hier ablegen" = "Trascina qui un file EPUB, PDF, Markdown o DOCX";
 "EPUB, PDF, Markdown oder Word-Dokument öffnen (⌘O)" = "Apri un documento EPUB, PDF, Markdown o Word (⌘O)";
 "Erweiterte Einstellungen" = "Impostazioni avanzate";
@@ -276,6 +278,7 @@
 "Lade den Titel in Apple Bücher herunter. Angezeigt werden lesbare EPUB- und PDF-Dateien." = "Scarica il titolo in Apple Books. Qui vengono mostrati i file EPUB e PDF leggibili.";
 "Laufenden Vorgang unterbrechen" = "Interrompi operazione in corso";
 "Lesefassung" = "Modalità di lettura";
+"Letzte Projekte" = "Progetti recenti";
 "Letzten Export zu Apple Bücher hinzufügen" = "Aggiungi l’ultima esportazione a Apple Books";
 "Lokal" = "Locale";
 "Lokale Spracherzeugung mit MLX" = "Sintesi vocale locale con MLX";
@@ -371,6 +374,7 @@
 "Standard verwenden" = "Usa predefinito";
 "Standard wiederherstellen" = "Ripristina valori predefiniti";
 "Standardmodell verwenden" = "Usa modello predefinito";
+"Startansicht" = "Schermata iniziale";
 "Stimmbeschreibung" = "Descrizione della voce";
 "Stimme" = "Voce";
 "Stimme / Buch / Export" = "Voce / Libro / Esportazione";

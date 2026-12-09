@@ -2,7 +2,9 @@
 
 ## Buch importieren
 
-Öffne eine EPUB-, PDF-, Markdown- oder DOCX-Datei mit **Buch öffnen …** (⌘O) oder ziehe sie ins Fenster. Über **Aus Apple Bücher importieren …** (⇧⌘O) kannst du die Bibliothek nach Titel oder Autor durchsuchen. Lade einen iCloud-Titel zuerst in Apple Bücher herunter und bestätige bei Bedarf den Ordnerzugriff. Buchstimme zeigt die lokal lesbaren EPUBs und PDFs an.
+Unter **Letzte Projekte** öffnest du in der Startansicht ein vorhandenes Projekt. Mit **Startansicht** in der Symbolleiste oder **Projekt schließen** speicherst und schließt du das aktuelle Projekt. Über **Einstellungen** kannst du unter **Allgemein** wählen, ob Buchstimme beim Start das zuletzt bearbeitete Buch direkt öffnet.
+
+Öffne eine EPUB-, PDF-, Markdown- oder DOCX-Datei mit **Datei öffnen …** (⌘O) oder ziehe sie ins Fenster. Über **Aus Apple Bücher …** (⇧⌘O) kannst du die Mediathek nach Titel oder Autor durchsuchen. Lade einen iCloud-Titel zuerst in Apple Bücher herunter und bestätige bei Bedarf den Ordnerzugriff. Buchstimme zeigt die lokal lesbaren EPUBs und PDFs an.
 
 Die Kapitelliste übernimmt EPUB-Inhaltsverzeichnisse, PDF-Lesezeichen sowie Überschriften aus Markdown und Word. Bei Scans und PDF-Seiten mit wenig Text ergänzt die lokale Texterkennung fehlende Zeilen. Prüfe den Sprechtext im Editor. In der Kapitelliste kannst du die Reihenfolge ändern und Kapitel vom Hörbuch ausschließen. Im Inspektor unter **Buch** bearbeitest du Cover und Metadaten.
 
